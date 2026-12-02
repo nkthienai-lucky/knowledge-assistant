@@ -25,3 +25,9 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 - What happened: the Task 2 brief expected `check_diacritics("Ti?ng Vi?t ...")` to give a ratio below 0.9. The faithful Rust port (and the Python reference, run to confirm) gives 1.0 and `passed`, because `?` is excluded from the token class, so "Ti?ng" splits into the valid tokens "Ti" and "ng".
 - Why: the tokenizer treats `?` as a separator. Only real mojibake (U+FFFD replacement characters, or UTF-8 read as Latin-1) lowers the ratio (1/3 on both samples).
 - Next time: write tests from the reference's actual output, not from an assumed behaviour. The gate does not catch text where lost diacritics were replaced by a literal `?`; add a separate check if an extractor ever produces that.
+
+## 2026-12-02 WARNING: httpmock cannot script a response sequence; the ingest embed flow is only mock-tested
+
+- What happened: the retry test (first reply 429, then 200) needs a stateful server, which `httpmock` 0.7 does not offer without racing a second thread. The test uses a small scripted `TcpListener` server instead; `httpmock` covers batching, headers, 5xx and token redaction.
+- Why: matching is by request, not by call count. Also, no live Workers AI or Vectorize call was made in this task (no credentials), so the REST path, the response shape and `vectorize insert` re-run behaviour are unverified against the real services.
+- Next time: do one small real embed (a single text) and one real `load-corpus.sh` on staging before trusting the pipeline; confirm whether `vectorize insert` overwrites existing ids.

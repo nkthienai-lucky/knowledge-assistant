@@ -4,4 +4,22 @@ Stage 5 capstone: a retrieval-augmented knowledge assistant over uploaded PDF do
 
 The design is in `AI-Engineer-Roadmap/docs/superpowers/specs/2026-12-02-capstone-stage-5-design.md`. That spec is a local-only document (the `docs/superpowers/` path is untracked and not pushed), so the link will not resolve on a clone.
 
-Current crates: `ka-chunk` (page-aware word-window chunker), `ka-pdf` (per-page PDF text extraction with lopdf or pdf-extract, scanned-PDF and Vietnamese-diacritics quality checks).
+Current crates: `ka-chunk` (page-aware word-window chunker), `ka-pdf` (per-page PDF text extraction with lopdf or pdf-extract, scanned-PDF and Vietnamese-diacritics quality checks), `ka-ingest` (CLI: PDF to Vectorize NDJSON and D1 SQL).
+
+`ka-ingest` (CLI) turns a PDF into Vectorize and D1 artifacts:
+
+```bash
+# offline check, no network: writes chunks.jsonl and d1.sql
+cargo run --release -p ka-ingest -- --pdf book.pdf --namespace corpus \
+  --title "My Book" --source local --license "see source" --out out/ --dry-run
+
+# real run: embeds with Workers AI, writes vectors.ndjson and d1.sql
+export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...   # never commit these
+cargo run --release -p ka-ingest -- --pdf book.pdf --namespace corpus \
+  --title "My Book" --source local --license "see source" --out out/
+
+# load into Cloudflare (resources ka-<env>-vec and ka-<env>-db must exist)
+scripts/load-corpus.sh staging out/
+```
+
+It refuses PDFs without a text layer (scanned) and prints `doc_id`, pages, empty pages and chunk count. The D1 schema is `worker/migrations/0001_init.sql`.
