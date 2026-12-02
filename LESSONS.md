@@ -133,3 +133,15 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 - Why it was missed: 133 unit tests stubbed `fetch`, so the runtime rejection of the option was never exercised; and the local test workerd (1.20260310.1) does not know the flag at all ("No such compatibility flag"), so the flag cannot be added to `wrangler.test.jsonc`.
 - Fix: `"compatibility_flags": ["fetch_redirect_error"]` at the top level of `worker/wrangler.jsonc` (inherited by `env.staging`), kept `redirect: "error"` so the API key never follows a redirect; `test/config.test.ts` asserts the flag stays in the deploy config and that `llm.ts` and `diag.ts` still use `redirect: "error"` (mutation checked: removing the flag turns the test red).
 - Next time: smoke-test every outbound `fetch` option on the real runtime (`wrangler dev --remote` or a staging diag call) before relying on it; when an error message is deliberately redacted, make sure one place (a diag endpoint) can still surface a non-secret reason such as the exception name.
+
+## 2026-12-02 WARNING: M1 CPU acceptance missed on staging (median 11 ms, target < 10 ms)
+
+- What happened: after the redirect fix, `scripts/measure-cpu.sh <base> 30` gave cpuTime min 7, median 11, p90 21, max 30 ms, 21 of 30 requests over 10 ms (30/30 returned 200 with full streamed answers). Before the fix, the retrieval-only requests (LLM failing) measured median 9, p90 14, max 17, so the earlier "PASS" was a false comfort exactly as warned.
+- What was not done: no optimisation (the brief says to stop and report). Where the CPU goes is unprofiled.
+- Next time: measure the full path before claiming CPU headroom; before optimising, split CPU by step. Integer cpuTime means medians near the limit are coarse.
+
+## 2026-12-02 SUCCESS: first dev smoke on staging with a real provider (smoke, not eval)
+
+- What happened: all 24 dev questions ran with no errors and no truncation. Cited pages met gold on 15/18 in-scope questions (reasoning 3/6; q19, q21 wrong pages, q33 abstained) and all 6 out-of-scope questions abstained. Median wall time 4.4 s but a tail up to 76 s (8 of 24 above 20 s) from the provider.
+- Why it matters: retrieval plus citation validation works end to end on the real corpus; reasoning questions are the weak spot; the latency tail needs a look before any user-facing use.
+- Next time: record the latency tail in the M2 eval and consider a Worker-side first-token timeout if it persists.

@@ -85,6 +85,8 @@ let normal = 0;
 let oosAbstained = 0;
 let oos = 0;
 let errors = 0;
+let truncated = 0;
+const wall = [];
 
 for (const q of questions) {
   const t0 = Date.now();
@@ -95,6 +97,8 @@ for (const q of questions) {
     r = { error: e?.name === "TimeoutError" ? "timeout" : "fetch_failed" };
   }
   const ms = Date.now() - t0;
+  wall.push(ms);
+  if (r.done?.truncated) truncated++;
   const isOos = q.category === "out_of_scope";
   if (isOos) oos++;
   else normal++;
@@ -131,4 +135,7 @@ console.log("");
 console.log(`dev questions: ${questions.length} (errors: ${errors})`);
 console.log(`cited page intersects gold_pages: ${pageHits}/${normal}`);
 console.log(`out_of_scope abstained: ${oosAbstained}/${oos}`);
+console.log(`truncated: ${truncated}`);
+wall.sort((a, b) => a - b);
+console.log(`wall time ms: median ${wall[Math.floor(wall.length / 2)]}, max ${wall[wall.length - 1]}`);
 process.exit(errors > 0 ? 1 : 0);
