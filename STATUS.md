@@ -3,7 +3,7 @@
 Date: 2026-12-02
 Commits: Task 1 scaffold `917dafa` (chunker), Task 2 `ka-pdf` `1564d8e`, Task 3 `ka-ingest` `4163a0f`, Task 4 worker scaffold `9643baa`, Task 5 retrieval `0770dad`, Task 6 prompt/citations/LLM client `b45d2a8`, Task 7 `/api/ask` + `/api/diag/llm` `bb9a9f1`, Task 9 public demo corpus `d9bf2ce`, Task 8 phase A staging resources, deploy and corpus load (this file is committed together with it; see `git log -1`)
 
-## State: M1 in progress (staging deployed, corpus loaded, LLM secrets pending)
+## State: M1 in progress (staging deployed, corpus loaded, retrieval live, LLM unreachable from the Worker)
 
 Staging (2026-12-02, Cloudflare account f83eb63fedf9218bc58e2a7aa159fa6a):
 
@@ -11,8 +11,14 @@ Staging (2026-12-02, Cloudflare account f83eb63fedf9218bc58e2a7aa159fa6a):
 - D1 `ka-staging-db` (id 76d79221-b289-4af0-93ec-0ec3e2a8a1b6, APAC), migration `0001_init.sql` applied. Vectorize `ka-staging-vec` (1024 dims, cosine).
 - Corpus: English Vocabulary in Use Pre-Intermediate (doc_id 3a357be041df101c, namespace `corpus`, license "copyrighted; staging eval only", staging only, never production). 265 pages, 2 empty, 253 chunks. D1: `chunks` 253, `chunks_fts` 253, `documents` 1. Vectorize `vectorCount` 253 (it read 0 for the first ~2 minutes after the upsert, then 253; see `LESSONS.md`).
 - Live checks: `GET /api/health` 200; `POST /api/ask` without token 401; with token 200 and an SSE `error` event `llm_not_configured` (proves auth and routing; retrieval is NOT exercised yet because `answer()` checks the LLM config first).
-- Secret set: `STAGING_TOKEN` only (value only in gitignored `worker/.dev.vars`). Secrets `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` are pending the owner.
-- Pending (Task 8 phase B, needs the LLM secrets): `/api/diag/llm` (reachable, toolCallOk, latencyMs), CPU measurement (`scripts/measure-cpu.sh <base> 30`, acceptance median < 10 ms), dev smoke (`node scripts/smoke-dev.mjs <base>`). The two scripts were written and syntax-checked (`bash -n`, `node --check`); `smoke-dev.mjs` was also run against a local mock server and the CPU parser against a real captured `wrangler tail` event; neither was run against the real staging LLM path.
+- Secrets set on staging: `STAGING_TOKEN`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (OpenAI-compatible provider, model `jpt/gpt-5.6-luna`; values never recorded; only `STAGING_TOKEN` is also in gitignored `worker/.dev.vars`).
+
+Task 8 phase B (2026-12-02, after commit a449ca8):
+
+- `GET /api/diag/llm` (twice): `{"reachable":false,"toolCallOk":false,"latencyMs":0,"error":"unreachable"}`. The Worker's `fetch` to the provider fails before any HTTP response (latency 0 ms). The code does not say why (DNS, TLS, redirect rejected by `redirect: "error"`, blocked egress, wrong base URL/path); the owner must check the base URL value (the Worker appends `/chat/completions`) and that the provider accepts requests from Cloudflare Workers. Not diagnosed further because secrets cannot be read back.
+- Retrieval is live: `/api/ask` returns real `sources` (embed, Vectorize, D1, rerank all work on staging; e.g. "What does puppy mean?" returned passage pages 14-15 first), then `error` `stream_cut` because the LLM call fails.
+- CPU (`scripts/measure-cpu.sh <base> 30`, 29 of 30 requests returned 200 and 29 `/api/ask` tail events were captured): cpuTime min 3, median 9, p90 14, max 17 ms; 8 of 29 requests over 10 ms. The script's PASS (median < 10) is NOT a valid M1 acceptance: median 9 is right at the limit, p90 is 14, and every measured request ended in `stream_cut`, so the CPU of streaming and parsing a real LLM answer is not included. Re-measure once the LLM works. Which request was not 200 is unknown.
+- Dev smoke (`node scripts/smoke-dev.mjs <base>`): 24 of 24 questions errored with `stream_cut` (about 0.8-4.9 s each, median about 1.1 s); 0/18 page hits and 0/6 abstained are not results of the system, only of the unreachable LLM. Truncated: 0 (no answer produced). Not retried (the failure is deterministic, not transient).
 
 Redeploy and re-test:
 
@@ -77,7 +83,7 @@ Chosen and recorded in `corpus/README.md`: two Vietnamese PDFs from Zenodo, both
 - Task 6 `streamChat` has only been run against stubbed `fetch` responses; no real OpenAI-compatible provider was called, so real SSE quirks (for example a provider that sends `data:` frames without a trailing blank line, or error frames in another shape) are unverified. A fetch failure before any response maps to `stream_cut` (the three codes are fixed by the brief).
 
 - `/api/ask` and `/api/diag/llm` have only run in vitest against fake AI/Vectorize, real local D1 and a stubbed `fetch`; no real LLM provider (streaming or tool calling) was called, and that a real client disconnect calls `cancel()` on the response stream in deployed workerd is not verified live. The 10 ms CPU budget is unmeasured for the full request (per-token work is one `JSON.stringify` and one enqueue).
-- The deployed Worker has not yet answered a real question: retrieval (embed, Vectorize, D1, rerank) and the LLM path have not run live (no LLM secrets), so CPU time, `/api/diag/llm` and the dev smoke are unmeasured.
+- The deployed Worker has not produced a real answer: the LLM is unreachable from the Worker (see phase B), so the full-path CPU time and the dev smoke have no valid result. Retrieval itself ran live.
 - Worker tests use `worker/wrangler.test.jsonc`, which omits the `AI` binding: with it the vitest pool opens a remote dev session (needs network and Cloudflare login) even when no test calls AI. Tests that need AI/Vectorize must inject fakes; Vectorize has no local simulation (the pool only warns). `env.AI` is therefore undefined in tests.
 - `compatibility_date` is 2026-03-10 in both `wrangler.jsonc` and `wrangler.test.jsonc` (the newest the installed workerd supports; 2026-11-01 only fell back with a warning).
 - Retrieval is tested only against fakes for Workers AI and Vectorize: the real call shapes come from the 2026-12-02 spike, no live call was made from the Worker, and the 10 ms CPU budget was not measured on this TypeScript code (the spike measured a JS version at a median of 5 ms).
@@ -110,5 +116,5 @@ cargo run --release -p ka-ingest -- --pdf "$KA_BOOK_PDF" --namespace corpus \
 
 ## Next steps (ranked)
 
-1. Owner sets `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` on staging; then Task 8 phase B: `/api/diag/llm`, `scripts/measure-cpu.sh <base> 30` (median < 10 ms is the M1 acceptance), `node scripts/smoke-dev.mjs <base>`; record results here and in `LESSONS.md`.
+1. Fix LLM reachability from the Worker (check `LLM_BASE_URL` incl. scheme/path, redirects, provider egress rules; consider a temporary error code that distinguishes DNS/TLS/redirect from a refused connection, without logging the URL). Then rerun `/api/diag/llm`, `scripts/measure-cpu.sh <base> 30` (median < 10 ms is the M1 acceptance) and `node scripts/smoke-dev.mjs <base>`; if the provider stays unreachable, the Workers AI fallback becomes the main model at M3 (spec 11).
 2. Decide whether to keep the `PdfExtract` extractor or drop it if Lopdf suffices.

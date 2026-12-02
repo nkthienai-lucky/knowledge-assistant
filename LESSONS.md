@@ -110,3 +110,19 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: with no LLM secrets the staging check returns `llm_not_configured`, which proves auth and routing but not retrieval, bindings or the loaded corpus. Retrieval against the real Vectorize, D1 and reranker is still unverified until the owner sets the LLM secrets.
 - Next time: do not read the staging check as a retrieval check.
+
+## 2026-12-02 WARNING: LLM provider unreachable from the staging Worker (diag `unreachable`)
+
+- What happened: after the owner set `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `/api/diag/llm` returned `reachable:false, toolCallOk:false, latencyMs:0, error:"unreachable"` twice, and every `/api/ask` ended with `stream_cut` after valid `sources`. The fetch fails before any HTTP response; the redacted errors (by design) hide the reason. Retrieval on staging works.
+- Why it is unclear: `LlmError` and diag drop the underlying error so keys and URLs cannot leak; secrets cannot be read back, so I could not test the endpoint from outside.
+- Next time: owner verifies the base URL (scheme, host, `/v1` prefix; the Worker appends `/chat/completions`) and that the provider is reachable from Cloudflare Workers (some hosts block or redirect Cloudflare egress; `redirect: "error"` turns any redirect into this failure). Consider an extra diag code that separates DNS, TLS and redirect failures. Spec 11: Workers AI fallback becomes the main model at M3 if this cannot be fixed.
+
+## 2026-12-02 WARNING: the CPU "PASS" was measured on a path that never streamed an answer
+
+- What happened: `measure-cpu.sh` printed PASS (median 9 ms, p90 14, max 17, 8 of 29 over 10 ms), but all 30 requests ended in `stream_cut` at the LLM call, so per-token work and the full response were not part of the measurement; the median is also 1 ms under the limit with a p90 above it.
+- Next time: treat the result as retrieval-only, re-measure with a working LLM, and expect a real failure risk (rerank and embedding calls are the likely CPU cost; the Workers Free limit is 10 ms CPU per request). Integer cpuTime also hides sub-ms values.
+
+## 2026-12-02 WARNING: smoke script cannot tell a broken provider from a bad system
+
+- What happened: with the provider unreachable the smoke gave 24/24 errors and 0/18, 0/6 outcomes; those counts say nothing about retrieval or abstention quality. Errors are counted separately from FAIL, which is what made this visible.
+- Next time: run `/api/diag/llm` first and stop if `reachable` is false; do not run 54 paid calls against a provider that is down.
