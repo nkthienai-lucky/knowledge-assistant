@@ -66,3 +66,7 @@ npx wrangler deploy --dry-run --env staging --outdir /tmp/ka-dry   # bundle chec
 ```
 
 Tests use `wrangler.test.jsonc` (no `AI` binding, so no remote session); `wrangler.jsonc` is the deploy config, with `env.staging` (real staging D1 id, Vectorize `ka-staging-vec`; the Worker is deployed at `https://knowledge-assistant-staging.khackho01125.workers.dev`, see `STATUS.md` for redeploy, corpus reload, `scripts/measure-cpu.sh` and `scripts/smoke-dev.mjs`).
+
+## Reranker switch
+
+`RERANK` (plain var, not a secret): `off` skips the Workers AI reranker; any other value or no value keeps it. Staging runs `off` (see `STATUS.md`: about 1-3 ms less CPU, same dev-smoke quality, provisional until the M2 eval). With it off, passage `score` is `1/(rank+1)` and `ABSTAIN_MIN_SCORE` has no practical effect.

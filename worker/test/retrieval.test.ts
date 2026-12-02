@@ -296,3 +296,17 @@ describe("rerank input length", () => {
   });
 });
 
+describe("rerank off", () => {
+  it("keeps the candidate order, never calls the reranker and returns finalK passages", async () => {
+    const m = (t: string) => ({ doc_id: "d", page_start: 1, page_end: 1, text: t });
+    const rec = makeEnv({
+      vectors: { a: ["x1", "x2", "x3", "x4"].map((id, i) => ({ id, score: 0.9 - i / 10, metadata: m(id) })) },
+    });
+    const out = await retrieve(rec.env, "q", { namespaces: ["a"], mode: "v2a", finalK: 3, rerank: false });
+    expect(out.map((p) => p.chunkId)).toEqual(["x1", "x2", "x3"]);
+    expect(out.map((p) => p.score)).toEqual([1, 1 / 2, 1 / 3]);
+    expect(rec.rerankContexts).toEqual([]);
+    expect(rec.aiCalls).not.toContain("@cf/baai/bge-reranker-base");
+  });
+});
+

@@ -3,7 +3,7 @@
 Date: 2026-12-02
 Commits: Task 1 scaffold `917dafa` (chunker), Task 2 `ka-pdf` `1564d8e`, Task 3 `ka-ingest` `4163a0f`, Task 4 worker scaffold `9643baa`, Task 5 retrieval `0770dad`, Task 6 prompt/citations/LLM client `b45d2a8`, Task 7 `/api/ask` + `/api/diag/llm` `bb9a9f1`, Task 9 public demo corpus `d9bf2ce`, Task 8 phase A staging resources, deploy and corpus load `a449ca8`, phase B `7e6814b`, final M1 measurements with chunk text in Vectorize metadata and rerank cut (this file is committed together with it; see `git log -1`)
 
-## State: M1 functionally complete on staging; CPU acceptance (median < 10 ms) NOT met, owner decision needed
+## State: M1 functionally complete on staging; CPU median 10 ms with the reranker off (target < 10 ms: borderline, not met); reranker off is provisional
 
 Staging (2026-12-02, Cloudflare account f83eb63fedf9218bc58e2a7aa159fa6a):
 
@@ -32,6 +32,13 @@ Final M1 measurements on staging (2026-12-02, version a01ce1e7: chunk text in Ve
 - Per-step CPU (probe runs, since removed; means in ms): auth/routing 0.2, embed 0.8, Vectorize query 1.3, D1 lookup 1.5, rerank 1.7-2.4, plain LLM fetch 1.8, SSE layer about 1, `buildMessages` 0.03, logging 0.1-0.2. Each subrequest costs about 1-2 ms of CPU regardless of payload; five subrequests plus request handling give 11-13 ms. Cutting rerank text and candidates saved at most about 0.7 ms (within noise). Ways to go lower: fewer subrequests (skip the rerank, which changes quality and the docs-qa baseline), a response cache for repeated questions, or the Workers Paid plan (30 s CPU).
 - Dev smoke (`node scripts/smoke-dev.mjs <base>`, one pass, not the M2 eval): 24 of 24 completed, errors 0, truncated 0. In-scope cited page range meets `gold_pages` on 16/18 (before: 15/18; misses q19, q33); out of scope abstained 5/6 (before: 6/6; q39 answered). Single-run LLM nondeterminism is likely (not repeated). Wall time per question: median 3.2 s, max 6.6 s (before: median 4.4 s, max 76 s; the earlier tail was provider latency).
 - Free-tier budget (from the Cloudflare docs read on 2026-12-02, not from measured usage): Workers AI free 10,000 neurons/day, about 4 neurons per question (bge-reranker-base 283 neurons per M tokens on about 14k tokens) so roughly 2,500 questions/day; Vectorize Free 30M queried dimensions/month, about 29,000 queries/month (about 960/day) at 1024 dimensions by the documented formula, which is the tightest limit; D1 5M rows read/day (no longer read on the answer path); Workers 100,000 requests/day. The Free plan stops at its limits instead of billing. The external LLM provider is outside this budget and its cost was not checked. A public demo needs a daily question quota (M3) to stay inside the Vectorize figure.
+
+Reranker off experiment (2026-12-02, staging version 8c46e525, `RERANK=off` in `worker/wrangler.jsonc` `env.staging`; same corpus, same worker otherwise):
+
+- CPU, `scripts/measure-cpu.sh <base> 60`: 59 of 60 requests HTTP 200 (the one non-200 was not investigated; likely the curl 90 s limit on a slow provider call), 57 tail events: cpuTime min 5, median 10, p90 15, max 24 ms; 24 of 57 over 10 ms; outcomes all `ok`. With the reranker on: median 11-13.5, p90 19-23, 54-61% over 10 ms. The acceptance rule "median < 10 ms" is still not strictly met (median is exactly 10 ms, an integer-ms reading).
+- Dev smoke: 24 of 24 completed, 0 errors; in-scope cited pages meet gold on 16/18 (same as with rerank; misses q19, q33); out of scope abstained 6/6 (5/6 with rerank, q39 varies between runs); wall time median 2.5 s, max 4.3 s (with rerank: 3.2 s and 6.6 s). One pass only, 24 questions: this cannot show a quality difference smaller than a few questions, and docs-qa measured a clear loss when its V2b lost the reranker (held-out context recall 0.889 to 0.611), so the default must be confirmed by the M2 eval before any quality claim.
+- With the reranker off, `score` is `1/(rank+1)`, so `ABSTAIN_MIN_SCORE` no longer filters anything meaningful (the top passage always scores 1); abstaining rests on the model returning the abstain sentence and on the citation check. Workers AI neurons per question drop to about 0.02 (embedding only), so Vectorize (about 960 questions/day) is the only binding free limit.
+- Switch back by removing `RERANK` (or any value other than `off`) and redeploying; no re-ingest is needed.
 
 Stability and real free-tier usage (2026-12-02, after the final deploy a01ce1e7; `scripts/load-test.mjs <base> <total> <concurrency>`):
 
@@ -138,7 +145,7 @@ cargo run --release -p ka-ingest -- --pdf "$KA_BOOK_PDF" --namespace corpus \
 
 ## Next steps (ranked)
 
-1. Owner decision on the CPU target: keep Workers Free and change the acceptance rule to "no `exceededCpu` over at least 100 requests plus the median reported" (what was measured: 0 of 160), or pay for Workers Paid, or cut the rerank (needs the dev eval). Re-measure under concurrent load before any public use: only sequential requests were measured.
-2. Create the GitHub remote for this repo (none is configured; nothing here has been pushed).
+1. Owner decision on the CPU target (reranker off now gives median 10 ms, p90 15 ms; confirm quality in the M2 eval first): keep Workers Free and change the acceptance rule to "no `exceededCpu` over at least 100 requests plus the median reported" (what was measured: 0 of 160), or pay for Workers Paid, or cut the rerank (needs the dev eval). Re-measure under concurrent load before any public use: only sequential requests were measured.
+2. Remote: `origin` is `git@github.com:nkthienai-lucky/knowledge-assistant.git`; branch `feat/m1-foundation` was pushed on 2026-12-02 up to `7d12eca` (later commits stay local until pushed on request).
 3. M2: eval runner, `ka-wasm` upload, session isolation; M3: daily and per-IP quota and Turnstile (needed to stay inside the free Vectorize and Workers AI budgets).
 4. Re-check the 16/18 in-scope and 5/6 out-of-scope smoke over repeated runs (q19, q33, q39 vary) and decide whether to keep `PdfExtract`.

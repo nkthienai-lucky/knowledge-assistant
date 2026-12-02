@@ -115,7 +115,7 @@ async function answer(env: Env, { question, mode }: AskRequest, sink: SseSink): 
     let passages: Passage[];
     const retrieveStarted = performance.now();
     try {
-      passages = await retrieve(env, question, { namespaces: NAMESPACES, mode });
+      passages = await retrieve(env, question, { namespaces: NAMESPACES, mode, rerank: env.RERANK !== "off" });
       phases.retrieveMs = Math.round(performance.now() - retrieveStarted);
     } catch {
       phases.retrieveMs = Math.round(performance.now() - retrieveStarted);

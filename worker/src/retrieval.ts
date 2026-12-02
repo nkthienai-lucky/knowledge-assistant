@@ -16,6 +16,8 @@ export type RetrieveOptions = {
   mode: "v2a" | "v2b";
   candidateK?: number;
   finalK?: number;
+  /** Default true. false skips the reranker: candidates keep their vector/RRF order and `score` is 1/(rank+1). */
+  rerank?: boolean;
 };
 
 const EMBED_MODEL = "@cf/qwen/qwen3-embedding-0.6b";
@@ -164,6 +166,17 @@ export async function retrieve(env: Env, query: string, opts: RetrieveOptions): 
     if (row) rows.push(row);
   }
   if (rows.length === 0) return [];
+
+  if (opts.rerank === false) {
+    return rows.slice(0, finalK).map((r, i) => ({
+      chunkId: r.id,
+      docId: r.doc_id,
+      pageStart: r.page_start,
+      pageEnd: r.page_end,
+      text: r.text,
+      score: 1 / (i + 1),
+    }));
+  }
 
   const ranked = (await (env.AI as unknown as AiRunner).run(RERANK_MODEL, {
     query,

@@ -208,3 +208,9 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 ## 2026-12-02 WARNING: `pkill -f "wrangler tail"` matched the shell running it
 
 - What happened: the pattern also matched the command line of the tool shell, which killed the shell (exit 144). Use `pkill -f "[w]rangler tail"` or kill by PID.
+
+## 2026-12-02 SUCCESS: skipping the reranker is the only change that moved CPU
+
+- What happened: `RERANK=off` gave median 10 ms, p90 15 ms and 42% of requests over 10 ms (was 54-61%), dev smoke unchanged at 16/18 in scope and 6/6 abstain, median wall time 2.5 s. D1 removal and shorter rerank text had not moved the median; removing the rerank subrequest did.
+- Caveat: 24 questions cannot detect a quality loss; docs-qa showed a large one for a configuration without the reranker. The default is provisional until the M2 eval. With the reranker off `ABSTAIN_MIN_SCORE` is inert.
+- Next time: keep optional pipeline stages behind a config switch so they can be A/B tested on the real runtime and on the eval set, and record which metric each switch was judged on.

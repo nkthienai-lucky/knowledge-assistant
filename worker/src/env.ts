@@ -10,5 +10,7 @@ export interface Env {
   // Plain vars.
   RETRIEVAL_MODE: "v2a" | "v2b";
   ABSTAIN_MIN_SCORE: string;
+  /** "off" skips the reranker (saves about 2 ms CPU and the rerank neurons); anything else keeps it. */
+  RERANK?: string;
   ENVIRONMENT: "staging" | "production";
 }

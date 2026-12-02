@@ -49,7 +49,11 @@
       "vars": {
         "ENVIRONMENT": "staging",
         "RETRIEVAL_MODE": "v2a",
-        "ABSTAIN_MIN_SCORE": "0"
+        "ABSTAIN_MIN_SCORE": "0",
+        // "off" skips the reranker: about 1-3 ms less CPU and no rerank neurons, same dev-smoke
+        // quality (16/18 in scope, 6/6 abstain). Provisional until the M2 eval; any other value
+        // keeps the reranker.
+        "RERANK": "off"
       }
     }
   }
