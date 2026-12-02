@@ -57,3 +57,14 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: the carried auth test (`STAGING_TOKEN` of "", "   ", undefined with header `Bearer x`) also passes without the new `trim()` check, because `x` never equals those secrets. The `trim()` guard is still in place (a secret of spaces would otherwise be matchable, though HTTP header trimming makes that hard to hit).
 - Next time: do not read a green test as proof of the guard; mutate the code to confirm a test can fail.
+
+## 2026-12-02 SUCCESS: SSE client tested with real streams, timers and mutations
+
+- What happened: `streamChat` was built TDD against `ReadableStream` bodies fed one byte at a time (split frames, split UTF-8, CR/LF across chunk edges) with real small timeouts. Mutating the code (dropping the timer clear, re-arming on the first read, disabling the tag escape, widening the range check) turned tests red; the re-arm mutation first survived, which exposed a missing test (headers and first byte must share one `timeoutMs`), now added.
+- Why it matters: a timer that restarts per phase doubles the real timeout, and a timer that keeps running while the consumer is slow aborts healthy streams; both are easy to get wrong and invisible without such tests.
+- Next time: mutate once before trusting a green timing test; keep the idle timer armed only around `reader.read()`.
+
+## 2026-12-02 WARNING: LlmError text and fetch failures
+
+- What happened: `LlmError` messages are built from the code only, and the underlying fetch/parse error is dropped (no `cause`), so a key echoed by a proxy error or provider body cannot reach logs. The cost is that all transport failures before a response become `stream_cut` (the brief fixes three codes).
+- Next time: if Task 7 needs to tell "provider unreachable" from "stream cut mid-answer", add a code deliberately rather than attaching the raw error.
