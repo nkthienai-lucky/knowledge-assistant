@@ -85,3 +85,28 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 - What happened: searching for a redistributable Vietnamese PDF, Zenodo records exposed a structured licence field plus MD5 through `https://zenodo.org/api/records/<id>`; the licence was also printed inside the PDFs. Four Vietnamese PDFs (20-100 pages) all had a text layer and passed `check_diacritics` (ratio 0.979-0.989).
 - Why it worked: the record page, the API and the document text were three independent places to check the same licence, and the MD5 verified the download.
 - Next time: confirm the licence on the record page and inside the document, keep the SHA-256 and the record DOI, and reject any file whose licence appears in only one unverifiable place. Slides and files with only a record-level licence were kept as reserves, not selected. `check_diacritics` has no CLI flag; a throwaway binary outside the repo was used.
+
+## 2026-12-02 SUCCESS: wrangler OAuth token is enough for ingest and loading
+
+- What happened: `ka-ingest` embedded 253 chunks through the Workers AI REST API using the wrangler OAuth token (exported as `CLOUDFLARE_API_TOKEN` without printing it), then `scripts/load-corpus.sh` (with the variable unset, so wrangler used its own login) upserted 253 vectors and ran `d1.sql` on staging. D1 `chunks` and `chunks_fts` both hold 253 rows.
+- Next time: keep the two steps in separate shells or unset the variable; an exported `CLOUDFLARE_API_TOKEN` overrides the OAuth login in wrangler and may lack the D1/Vectorize scopes.
+
+## 2026-12-02 WARNING: Vectorize reports vectorCount 0 for a while after upsert
+
+- What happened: `wrangler vectorize upsert` returned and D1 was already complete, but `vectorize info` showed `vectorCount` 0 (empty `processedUpToMutation`) for the first ~2 minutes, then 253 (processed at 03:21:50Z).
+- Next time: poll `vectorize info` before concluding the load failed or running queries; indexing is asynchronous.
+
+## 2026-12-02 WARNING: first authenticated call right after `secret put` failed with 500 `error code: 1104`
+
+- What happened: the first `POST /api/ask` with the token, seconds after `wrangler secret put STAGING_TOKEN`, returned HTTP 500 with the plain body `error code: 1104`. The same request a few seconds later returned 200. The unauthenticated checks passed immediately.
+- Next time: after a `secret put` (which creates a new Worker version), wait a few seconds before the first check and retry once before investigating.
+
+## 2026-12-02 WARNING: `wrangler tail --format json` output is not line-delimited and a first attempt failed on TLS
+
+- What happened: the tail prints pretty-printed JSON objects back to back, with top-level integer `cpuTime` and `wallTime` (ms; sub-millisecond requests show 0) and prints no "connected" line, so `measure-cpu.sh` first used a line parser and a connect marker that would never have worked. It now splits objects by brace depth and probes `/api/health` until the first event arrives. One earlier tail attempt died with `ERR_TLS_CERT_ALTNAME_INVALID` for `tail.developers.workers.dev` (a certificate from an unrelated host); the next attempts worked, cause not found.
+- Next time: if the tail fails with a certificate error, retry before debugging; check the output shape with one real event before writing a parser. The CPU numbers are integers, so a median of 0 means below 1 ms, not exactly zero.
+
+## 2026-12-02 WARNING: `/api/ask` checks the LLM config before retrieval
+
+- What happened: with no LLM secrets the staging check returns `llm_not_configured`, which proves auth and routing but not retrieval, bindings or the loaded corpus. Retrieval against the real Vectorize, D1 and reranker is still unverified until the owner sets the LLM secrets.
+- Next time: do not read the staging check as a retrieval check.

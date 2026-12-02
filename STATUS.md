@@ -1,11 +1,41 @@
 # STATUS
 
 Date: 2026-12-02
-Commits: Task 1 scaffold `917dafa` (chunker), Task 2 `ka-pdf` `1564d8e`, Task 3 `ka-ingest` `4163a0f`, Task 4 worker scaffold `9643baa`, Task 5 retrieval `0770dad`, Task 6 prompt/citations/LLM client `b45d2a8`, Task 7 `/api/ask` + `/api/diag/llm` `bb9a9f1`, Task 9 public demo corpus (this file is committed together with it; see `git log -1`)
+Commits: Task 1 scaffold `917dafa` (chunker), Task 2 `ka-pdf` `1564d8e`, Task 3 `ka-ingest` `4163a0f`, Task 4 worker scaffold `9643baa`, Task 5 retrieval `0770dad`, Task 6 prompt/citations/LLM client `b45d2a8`, Task 7 `/api/ask` + `/api/diag/llm` `bb9a9f1`, Task 9 public demo corpus `d9bf2ce`, Task 8 phase A staging resources, deploy and corpus load (this file is committed together with it; see `git log -1`)
 
-## State: M1 in progress
+## State: M1 in progress (staging deployed, corpus loaded, LLM secrets pending)
 
-Nothing is deployed yet.
+Staging (2026-12-02, Cloudflare account f83eb63fedf9218bc58e2a7aa159fa6a):
+
+- Worker `knowledge-assistant-staging`: https://knowledge-assistant-staging.khackho01125.workers.dev (every `/api/*` route except `/api/health` needs the bearer token; the URL itself is not secret). Version at first deploy 7d2cff68-204b-4441-8d79-fbae4a2a8978 (secret change then created d9991eb8-...).
+- D1 `ka-staging-db` (id 76d79221-b289-4af0-93ec-0ec3e2a8a1b6, APAC), migration `0001_init.sql` applied. Vectorize `ka-staging-vec` (1024 dims, cosine).
+- Corpus: English Vocabulary in Use Pre-Intermediate (doc_id 3a357be041df101c, namespace `corpus`, license "copyrighted; staging eval only", staging only, never production). 265 pages, 2 empty, 253 chunks. D1: `chunks` 253, `chunks_fts` 253, `documents` 1. Vectorize `vectorCount` 253 (it read 0 for the first ~2 minutes after the upsert, then 253; see `LESSONS.md`).
+- Live checks: `GET /api/health` 200; `POST /api/ask` without token 401; with token 200 and an SSE `error` event `llm_not_configured` (proves auth and routing; retrieval is NOT exercised yet because `answer()` checks the LLM config first).
+- Secret set: `STAGING_TOKEN` only (value only in gitignored `worker/.dev.vars`). Secrets `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` are pending the owner.
+- Pending (Task 8 phase B, needs the LLM secrets): `/api/diag/llm` (reachable, toolCallOk, latencyMs), CPU measurement (`scripts/measure-cpu.sh <base> 30`, acceptance median < 10 ms), dev smoke (`node scripts/smoke-dev.mjs <base>`). The two scripts were written and syntax-checked (`bash -n`, `node --check`); `smoke-dev.mjs` was also run against a local mock server and the CPU parser against a real captured `wrangler tail` event; neither was run against the real staging LLM path.
+
+Redeploy and re-test:
+
+```bash
+cd worker
+npx wrangler deploy --env staging
+printf %s "$VALUE" | npx wrangler secret put LLM_API_KEY --env staging   # same for LLM_BASE_URL, LLM_MODEL
+B=https://knowledge-assistant-staging.khackho01125.workers.dev
+curl $B/api/health
+curl -H "Authorization: Bearer $STAGING_TOKEN" $B/api/diag/llm
+../scripts/measure-cpu.sh $B 30 && node ../scripts/smoke-dev.mjs $B
+```
+
+Reload the corpus (needs `CLOUDFLARE_ACCOUNT_ID` and a token with Workers AI for the embedding step; unset `CLOUDFLARE_API_TOKEN` before `load-corpus.sh` so wrangler uses its own login):
+
+```bash
+cargo run --release -p ka-ingest -- --pdf "$KA_BOOK_PDF" --namespace corpus \
+  --title "English Vocabulary in Use Pre-Intermediate" --source local \
+  --license "copyrighted; staging eval only" --out /tmp/ka-ev
+(cd worker && ../scripts/load-corpus.sh staging /tmp/ka-ev)
+npx wrangler d1 execute ka-staging-db --remote --env staging --command "SELECT count(*) FROM chunks"
+npx wrangler vectorize info ka-staging-vec
+```
 
 ## What exists
 
@@ -23,7 +53,8 @@ Nothing is deployed yet.
 - `worker/src/ask.ts`, `sse.ts`, `llm-config.ts`, `diag.ts` (Task 7):
   - `POST /api/ask` `{question, mode?}`: body checks in order (Content-Length or actual body > 8192 bytes, non-JSON or not an object, `question` not a string or 0 / > 1000 code points after trim, `mode` not `v2a`/`v2b`) -> 400 `{"error":"invalid_question"}`; `mode` defaults to `RETRIEVAL_MODE`. Then an SSE stream (`text/event-stream; charset=utf-8`, `no-cache`): `sources` (n, chunkId, docId, pageStart, pageEnd, excerpt <= 300 UTF-16 units, no split surrogate), `token` `{t}`*, `ping` `{}` after each 15 s without another event, then `done` `{abstained, cited, answer, truncated?}` or `error` `{code}`. Namespace `["corpus"]`. No passages or best rerank score < `ABSTAIN_MIN_SCORE` -> `sources: []` + abstained `done`, LLM not called. `answer` is the concatenated model text, or `ABSTAIN` when `validateCitations` abstains (tokens already streamed stay; `done` is authoritative, documented in README). LLM config is checked per request (`llm_not_configured`, never which secret); 30 s LLM idle/first-byte timeout. Error codes: `llm_not_configured`, `retrieval_failed`, `LlmError.code`, `internal` (also for a blank or non-numeric `ABSTAIN_MIN_SCORE`, fail closed). Events and `console.error` logs carry the code only. The stream is a `ReadableStream`: `cancel()` (client gone) aborts the LLM fetch and clears the ping timer.
   - `GET /api/diag/llm` (staging only, else 404; token required): one non-streaming completion with a single `get_time` tool, 30 s timeout, `redirect: "error"`; returns `{reachable, toolCallOk, latencyMs, error?}` with error codes `llm_not_configured`, `timeout`, `unreachable`, `http_<status>`, `invalid_response`; never the provider body.
-- `scripts/load-corpus.sh <env> <out-dir>`: runs `wrangler vectorize upsert ka-<env>-vec` and `wrangler d1 execute ka-<env>-db --remote`. Only syntax-checked (`bash -n`) and its argument checks run; never executed against Cloudflare.
+- `scripts/load-corpus.sh <env> <out-dir>`: runs `wrangler vectorize upsert ka-<env>-vec` and `wrangler d1 execute ka-<env>-db --remote`. Run for real on staging on 2026-12-02 (253 vectors, 253 chunk rows).
+- `scripts/measure-cpu.sh <base> <n>` (tails `knowledge-assistant-staging`, sends `n` dev questions, prints min/median/p90/max `cpuTime` and the count over 10 ms; `wrangler tail --format json` prints pretty-printed objects with a top-level integer `cpuTime` in ms, so values below 1 ms show as 0) and `scripts/smoke-dev.mjs <base>` (24 dev questions from `../docs-qa/eval/protocol-v2/questions.jsonl`; page hit = a cited source's page range meets `gold_pages`; out_of_scope must abstain). `.env.example` lists variable names only.
 
 ## Verified
 
@@ -46,11 +77,11 @@ Chosen and recorded in `corpus/README.md`: two Vietnamese PDFs from Zenodo, both
 - Task 6 `streamChat` has only been run against stubbed `fetch` responses; no real OpenAI-compatible provider was called, so real SSE quirks (for example a provider that sends `data:` frames without a trailing blank line, or error frames in another shape) are unverified. A fetch failure before any response maps to `stream_cut` (the three codes are fixed by the brief).
 
 - `/api/ask` and `/api/diag/llm` have only run in vitest against fake AI/Vectorize, real local D1 and a stubbed `fetch`; no real LLM provider (streaming or tool calling) was called, and that a real client disconnect calls `cancel()` on the response stream in deployed workerd is not verified live. The 10 ms CPU budget is unmeasured for the full request (per-token work is one `JSON.stringify` and one enqueue).
-- Everything else in M1: ingest on staging, deployment. The Worker has never been deployed; staging D1 and Vectorize do not exist yet (Task 8).
+- The deployed Worker has not yet answered a real question: retrieval (embed, Vectorize, D1, rerank) and the LLM path have not run live (no LLM secrets), so CPU time, `/api/diag/llm` and the dev smoke are unmeasured.
 - Worker tests use `worker/wrangler.test.jsonc`, which omits the `AI` binding: with it the vitest pool opens a remote dev session (needs network and Cloudflare login) even when no test calls AI. Tests that need AI/Vectorize must inject fakes; Vectorize has no local simulation (the pool only warns). `env.AI` is therefore undefined in tests.
 - `compatibility_date` is 2026-03-10 in both `wrangler.jsonc` and `wrangler.test.jsonc` (the newest the installed workerd supports; 2026-11-01 only fell back with a warning).
 - Retrieval is tested only against fakes for Workers AI and Vectorize: the real call shapes come from the 2026-12-02 spike, no live call was made from the Worker, and the 10 ms CPU budget was not measured on this TypeScript code (the spike measured a JS version at a median of 5 ms).
-- Real embedding calls: the Workers AI REST endpoint and response shape come from the plan and are only exercised against a mock server; no live call was made (no credentials used). `vectors.ndjson` has not been inserted into a real Vectorize index and `d1.sql` has not been run on real D1 (only on in-memory SQLite with FTS5).
+- Real embedding calls (2026-12-02): `ka-ingest` embedded the 253 chunks through the live Workers AI REST API using the wrangler OAuth token (45 s total), and `vectors.ndjson` / `d1.sql` were loaded into staging Vectorize and D1.
 - Re-ingesting changed text: the script uses `wrangler vectorize upsert` (overwrites existing ids; not verified live). If a re-ingest produces fewer chunks, vectors of the dropped chunk ids stay in the index (D1 rows are cleaned up by `d1.sql`).
 - `--namespace` must match `[a-z0-9_-]`, 1-64 bytes (checked before anything is written); a dry run and a real run remove each other's stale `chunks.jsonl` / `vectors.ndjson` in `--out`.
 - PDF text extraction: Workers AI `toMarkdown` returned 0 characters on the target book (see `LESSONS.md`); the Rust `ka-pdf` extractor (lopdf) is the replacement and works on the book locally; `ka-ingest` now wires it into the artifact pipeline (dry run only on the real book).
@@ -79,5 +110,5 @@ cargo run --release -p ka-ingest -- --pdf "$KA_BOOK_PDF" --namespace corpus \
 
 ## Next steps (ranked)
 
-1. Create staging D1/Vectorize (Task 8), put the real `database_id` in `worker/wrangler.jsonc` and do a first real ingest (`ka-ingest` without `--dry-run`, then `scripts/load-corpus.sh`) on staging; then call `/api/diag/llm` and one `/api/ask` on staging with the real provider and measure CPU time.
+1. Owner sets `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` on staging; then Task 8 phase B: `/api/diag/llm`, `scripts/measure-cpu.sh <base> 30` (median < 10 ms is the M1 acceptance), `node scripts/smoke-dev.mjs <base>`; record results here and in `LESSONS.md`.
 2. Decide whether to keep the `PdfExtract` extractor or drop it if Lopdf suffices.

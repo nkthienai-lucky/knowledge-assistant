@@ -37,8 +37,8 @@
         {
           "binding": "DB",
           "database_name": "ka-staging-db",
-          // Placeholder: Task 8 creates the database and fills in the real id.
-          "database_id": "REPLACE_IN_TASK_8",
+          // Created in Task 8 (account f83eb63f...).
+          "database_id": "76d79221-b289-4af0-93ec-0ec3e2a8a1b6",
           "migrations_dir": "migrations"
         }
       ],

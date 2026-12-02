@@ -62,4 +62,4 @@ npx tsc --noEmit
 npx wrangler deploy --dry-run --env staging --outdir /tmp/ka-dry   # bundle check only
 ```
 
-Tests use `wrangler.test.jsonc` (no `AI` binding, so no remote session); `wrangler.jsonc` is the deploy config, with `env.staging` (its D1 `database_id` is a placeholder until staging resources are created).
+Tests use `wrangler.test.jsonc` (no `AI` binding, so no remote session); `wrangler.jsonc` is the deploy config, with `env.staging` (real staging D1 id, Vectorize `ka-staging-vec`; the Worker is deployed at `https://knowledge-assistant-staging.khackho01125.workers.dev`, see `STATUS.md` for redeploy, corpus reload, `scripts/measure-cpu.sh` and `scripts/smoke-dev.mjs`).
