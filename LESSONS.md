@@ -1,0 +1,21 @@
+# LESSONS
+
+Append-only log. Entry format: date, kind, what happened, why, what to do next time.
+
+## 2026-12-02 WARNING: Workers AI toMarkdown returns no text for the book PDF
+
+- What happened: `toMarkdown` returned HTTP 200 but 0 text characters on every page of the 265-page English Vocabulary PDF. The same result came back for 2 MB and 7 MB slices of it. A self-made 1-page PDF converted fine.
+- Why: not determined. The success status hides the failure, and the problem looks specific to the book's PDF structure, not size.
+- Next time: never treat HTTP 200 as success; assert extracted character count > 0 per page. Test extraction on the real target document before building on it, not only on a synthetic PDF.
+
+## 2026-12-02 WARNING: Rust/WASM is too slow for the Workers Free request path
+
+- What happened: measured query-path CPU time on Workers against the 10 ms Free limit. workers-rs: median 20 ms (p90 31 ms). Optimized Rust: 17.5 ms. Plain JS: 5 ms (max 9 ms).
+- Why: WASM instantiation and runtime overhead dominate a small request handler; only plain JS fits under 10 ms.
+- Next time: the edge request path is TypeScript. Keep Rust for ingest/offline work. Measure CPU on the target plan's limit before choosing a language for a Worker.
+
+## 2026-12-02 WARNING: building worker-build needed vendored OpenSSL
+
+- What happened: building `worker-build` failed for lack of OpenSSL; this WSL has no `libssl-dev` and no sudo, so it only built with vendored OpenSSL.
+- Why: a native-tls dependency links the system OpenSSL.
+- Next time: use `ureq` with rustls, not native-tls, in this repo. Avoid dependencies that need system C libraries.
