@@ -79,3 +79,9 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: in the diag timeout test, `vi.waitFor` polled while fake timers were on and, as documented by vitest, advanced fake time on every poll; the "not aborted at 29.999 s" assertion failed because the clock had already moved past 30 s. The ask ping test passed by luck with the same pattern.
 - Next time: with fake timers, poll with a real `setTimeout` captured at module load (`until()` in `worker/test/ask.test.ts`), and assert both sides of a timing edge (nothing at 14.999 s, a ping at 15 s).
+
+## 2026-12-02 SUCCESS: Zenodo gives a verifiable licence for open Vietnamese PDFs
+
+- What happened: searching for a redistributable Vietnamese PDF, Zenodo records exposed a structured licence field plus MD5 through `https://zenodo.org/api/records/<id>`; the licence was also printed inside the PDFs. Four Vietnamese PDFs (20-100 pages) all had a text layer and passed `check_diacritics` (ratio 0.979-0.989).
+- Why it worked: the record page, the API and the document text were three independent places to check the same licence, and the MD5 verified the download.
+- Next time: confirm the licence on the record page and inside the document, keep the SHA-256 and the record DOI, and reject any file whose licence appears in only one unverifiable place. Slides and files with only a record-level licence were kept as reserves, not selected. `check_diacritics` has no CLI flag; a throwaway binary outside the repo was used.

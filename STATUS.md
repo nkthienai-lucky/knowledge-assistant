@@ -1,7 +1,7 @@
 # STATUS
 
 Date: 2026-12-02
-Commits: Task 1 scaffold `917dafa` (chunker), Task 2 `ka-pdf` `1564d8e`, Task 3 `ka-ingest` `4163a0f`, Task 4 worker scaffold `9643baa`, Task 5 retrieval `0770dad`, Task 6 prompt/citations/LLM client `b45d2a8`, Task 7 `/api/ask` + `/api/diag/llm` (see `git log -1`; this file is committed together with it)
+Commits: Task 1 scaffold `917dafa` (chunker), Task 2 `ka-pdf` `1564d8e`, Task 3 `ka-ingest` `4163a0f`, Task 4 worker scaffold `9643baa`, Task 5 retrieval `0770dad`, Task 6 prompt/citations/LLM client `b45d2a8`, Task 7 `/api/ask` + `/api/diag/llm` `bb9a9f1`, Task 9 public demo corpus (this file is committed together with it; see `git log -1`)
 
 ## State: M1 in progress
 
@@ -36,6 +36,10 @@ Nothing is deployed yet.
 
 - Worker Task 7 (2026-12-02): `npm test` 131 tests pass (83 before + ask 31, diag 11, plus carried-fix tests in llm 5 and retrieval 1; auth test now expects 400 from `/api/ask` with `{}`); `npx tsc --noEmit` clean; `npx wrangler deploy --dry-run --env staging --outdir /tmp/ka-dry` succeeds, bundle 22.66 KiB (gzip 7.25 KiB). Fake timers cover the 15 s ping (none at 14.999 s) and the 30 s LLM timeout, with `vi.getTimerCount() === 0` after close and after a client cancel. Mutations (no abort on cancel, no timer clear on finish, ping at 14 s, missing `truncated`, `<=` threshold, length and body-cap off by one/double, duplicate rerank ids) each turned a test red; removing the timer clear inside `cancel()` alone survives because the run then ends and `finish()` clears it.
 - Worker (2026-12-02): `cd worker && npm test` 83 tests pass (Task 6 adds prompt 9, citations 15, llm 23 against stubbed `fetch` with real streams and timers; mutations of the timer, escape and range checks were confirmed to fail tests; earlier: health, D1 migration incl. FTS5 applied, token checks incl. direct calls with empty/blank/undefined `STAGING_TOKEN`, test-env drift guard, `rrf`, `ftsQuery`, retrieval with fake `AI`/`VEC` over real local D1: namespace isolation, orphan vector ids, operator-laden and NFD queries, `finalK` ordering, v2a never touches `chunks_fts`); `npx tsc --noEmit` clean; `npx wrangler deploy --dry-run --env staging --outdir /tmp/ka-dry` succeeds. The tests also pass with the network namespace empty (`unshare -rn`, loopback up), so they are offline.
+
+## Public demo corpus (Task 9, 2026-12-02)
+
+Chosen and recorded in `corpus/README.md`: two Vietnamese PDFs from Zenodo, both CC BY 4.0 (licence read from the record pages and printed in the PDFs): "Phong trào Bình dân học vụ số" (20 pages, 18 chunks) and the OIF/UNESCO OER trainer's guide V1.1, Vietnamese translation (99 pages, 90 chunks). Both pass the scanned check and `check_diacritics` (ratio 0.979 and 0.989); `ka-ingest --dry-run` only, no embedding, nothing uploaded. The corpus is NOT loaded into production in M1 (production opens in M3-M4 with Turnstile, quota and rate limit). The PDFs are not in the repo; re-download them and check the SHA-256 in `corpus/README.md`. Roadmap page `AI-Engineer-Roadmap/docs/cores/05-AGENTS-PRODUCTION/README.md` links this repo and the M1 status (separate local commit there).
 
 ## Not done / unverified
 

@@ -24,6 +24,8 @@ scripts/load-corpus.sh staging out/
 
 It refuses PDFs without a text layer (scanned) and prints `doc_id`, pages, empty pages and chunk count. The D1 schema is `worker/migrations/0001_init.sql`.
 
+The public demo corpus (two Vietnamese CC BY 4.0 PDFs, with source, licence, SHA-256 and dry-run results) is listed in [`corpus/README.md`](corpus/README.md). It is not loaded into production in M1.
+
 ## Worker (TypeScript, `worker/`)
 
 The edge request path: `GET /api/health` (open), `POST /api/ask` (streaming RAG answer) and `GET /api/diag/llm` (staging only). A staging bearer token (`STAGING_TOKEN`) is required on every `/api/*` route except health (401 before 404). Secrets are never in `wrangler.jsonc`; copy `worker/.dev.vars.example` to `worker/.dev.vars` (gitignored) for local dev.
