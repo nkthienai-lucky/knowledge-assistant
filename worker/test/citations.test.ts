@@ -65,4 +65,17 @@ describe("validateCitations", () => {
   it("huge numbers are out of range, not accepted", () => {
     expect(validateCitations("A [99999999999999999999999].", 5).abstained).toBe(true);
   });
+
+  it("unrecognised digit-bearing bracket forms abstain even next to a valid citation", () => {
+    for (const bad of ["[3-9]", "[2\u20137]", "[1, 7-9]", "\uFF3B7\uFF3D", "\u30107\u3011", "[1.5]", "[\uFF17]"]) {
+      expect(validateCitations(`A [1]. B ${bad}.`, 5), bad).toEqual({ abstained: true, cited: [] });
+      expect(validateCitations(`B ${bad}.`, 5), bad).toEqual({ abstained: true, cited: [] });
+    }
+    expect(validateCitations("A [1]. B [3-9].", 5)).toEqual({ abstained: true, cited: [] });
+  });
+
+  it("brackets without digits and a stray opener before a clean group stay harmless", () => {
+    expect(validateCitations("See [note] and [] then [2].", 5)).toEqual({ abstained: false, cited: [2] });
+    expect(validateCitations("[see: x [2]", 5)).toEqual({ abstained: false, cited: [2] });
+  });
 });

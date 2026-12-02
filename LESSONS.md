@@ -68,3 +68,9 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: `LlmError` messages are built from the code only, and the underlying fetch/parse error is dropped (no `cause`), so a key echoed by a proxy error or provider body cannot reach logs. The cost is that all transport failures before a response become `stream_cut` (the brief fixes three codes).
 - Next time: if Task 7 needs to tell "provider unreachable" from "stream cut mid-answer", add a code deliberately rather than attaching the raw error.
+
+## 2026-12-02 FAILURE: citation regex skipped forms it did not recognise
+
+- What happened: `validateCitations` only matched clean integer lists, so `[3-9]`, `[1, 7-9]`, `［7］` were silently ignored and `"A [1]. B [3-9]."` with 5 passages was accepted as citing only [1], while the shown text pointed at passage 9. Found in task review, not by my tests.
+- Why: I treated "not a citation" and "unparseable citation" as the same thing; the second must fail closed.
+- Next time: for any validator, enumerate near-miss forms of the thing being validated and make them reject, not pass. Fix: a looser digit-bearing bracket pattern; any match that is not a clean group abstains (commit "fix: reject unrecognised citation forms").
