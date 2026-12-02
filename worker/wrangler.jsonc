@@ -1,0 +1,52 @@
+{
+  // Secrets are never stored here. Set them per environment with:
+  //   wrangler secret put STAGING_TOKEN --env staging
+  //   wrangler secret put LLM_BASE_URL --env staging
+  //   wrangler secret put LLM_API_KEY --env staging
+  //   wrangler secret put LLM_MODEL --env staging
+  // Local dev: copy .dev.vars.example to .dev.vars (gitignored).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "knowledge-assistant",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // LOCAL DEV / TEST ONLY: the ids below are placeholders, not deployed
+  // resources. Real deploys use `--env staging`.
+  "ai": { "binding": "AI" },
+  "vectorize": [{ "binding": "VEC", "index_name": "ka-local-vec" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ka-local-db",
+      "database_id": "local-dev-database-id",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "staging",
+    "RETRIEVAL_MODE": "v2a",
+    "ABSTAIN_MIN_SCORE": "0"
+  },
+  // Only staging is declared; production comes later. Bindings are not
+  // inherited by wrangler environments, so they are repeated here.
+  "env": {
+    "staging": {
+      "observability": { "enabled": true },
+      "ai": { "binding": "AI" },
+      "vectorize": [{ "binding": "VEC", "index_name": "ka-staging-vec" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "ka-staging-db",
+          // Placeholder: Task 8 creates the database and fills in the real id.
+          "database_id": "REPLACE_IN_TASK_8",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "RETRIEVAL_MODE": "v2a",
+        "ABSTAIN_MIN_SCORE": "0"
+      }
+    }
+  }
+}

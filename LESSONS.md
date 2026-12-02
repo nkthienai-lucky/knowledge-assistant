@@ -31,3 +31,18 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 - What happened: the retry test (first reply 429, then 200) needs a stateful server, which `httpmock` 0.7 does not offer without racing a second thread. The test uses a small scripted `TcpListener` server instead; `httpmock` covers batching, headers, 5xx and token redaction.
 - Why: matching is by request, not by call count. Also, no live Workers AI or Vectorize call was made in this task (no credentials), so the REST path, the response shape and `vectorize upsert` re-run behaviour are unverified against the real services.
 - Next time: do one small real embed (a single text) and one real `load-corpus.sh` on staging before trusting the pipeline; confirm that `vectorize upsert` overwrites existing ids (the plan said `insert`, which may skip them; the controller chose upsert).
+
+## 2026-12-02 WARNING: an `ai` binding makes vitest-pool-workers open a remote session
+
+- What happened: with `ai` in the wrangler config used by the vitest pool, `npm test` passed on a logged-in machine but failed under an empty network namespace (`Error while creating remote dev session ... api.cloudflare.com`), even though no test touches AI. The pool also only warns that Vectorize has no local simulation.
+- Why: "AI bindings always access remote resources", so the pool creates a preview session at startup.
+- Next time: keep a separate `worker/wrangler.test.jsonc` without `ai` for tests and inject fakes for AI/Vectorize; check offline with `unshare -rn sh -c 'ip link set lo up; npm test'` (loopback must be up or workerd fails for an unrelated reason).
+
+## 2026-12-02 WARNING: compatibility_date newer than the installed workerd falls back locally
+
+- What happened: wrangler 4.168.0 / vitest-pool-workers 0.12.21 ship a workerd that supports 2026-03-10 at most; `compatibility_date` 2026-11-01 only produces a warning and falls back locally. Whether the deployed runtime accepts it was not tested (only `deploy --dry-run`).
+- Next time: if behaviour differs between local and staging, pin a date the installed workerd supports, or upgrade wrangler and the pool together.
+
+## 2026-12-02 SUCCESS: Worker scaffold with token-first routing
+
+- What happened: `/api/health` open, everything else under `/api/` checked for the token before routing (401 before 404); token compared via SHA-256 digests and a non-early-exit XOR loop so length does not leak; fails closed when `STAGING_TOKEN` is unset. 10 offline tests, tsc and `wrangler deploy --dry-run --env staging` pass.

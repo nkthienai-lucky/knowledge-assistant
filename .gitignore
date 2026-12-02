@@ -7,3 +7,5 @@ node_modules/
 !.env.example
 .dev.vars
 *.pdf
+worker/dist/
+.wrangler/

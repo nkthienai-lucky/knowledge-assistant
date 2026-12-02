@@ -1,0 +1,5 @@
+# Copy to .dev.vars (gitignored) and fill in. Names only here; never commit values.
+STAGING_TOKEN=
+LLM_BASE_URL=
+LLM_API_KEY=
+LLM_MODEL=

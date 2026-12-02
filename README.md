@@ -23,3 +23,17 @@ scripts/load-corpus.sh staging out/
 ```
 
 It refuses PDFs without a text layer (scanned) and prints `doc_id`, pages, empty pages and chunk count. The D1 schema is `worker/migrations/0001_init.sql`.
+
+## Worker (TypeScript, `worker/`)
+
+The edge request path. Currently a scaffold: `GET /api/health` (open) and a staging bearer token (`STAGING_TOKEN`) required on every other `/api/*` route. Secrets are never in `wrangler.jsonc`; copy `worker/.dev.vars.example` to `worker/.dev.vars` (gitignored) for local dev.
+
+```bash
+cd worker
+npm install
+npm test            # vitest-pool-workers, local D1 with migrations applied, no network needed
+npx tsc --noEmit
+npx wrangler deploy --dry-run --env staging --outdir /tmp/ka-dry   # bundle check only
+```
+
+Tests use `wrangler.test.jsonc` (no `AI` binding, so no remote session); `wrangler.jsonc` is the deploy config, with `env.staging` (its D1 `database_id` is a placeholder until staging resources are created).

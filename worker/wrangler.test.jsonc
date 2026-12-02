@@ -1,0 +1,13 @@
+{
+  // Used only by vitest (vitest.config.ts). It omits the `ai` binding because
+  // the pool would otherwise open a remote dev session (network + Cloudflare
+  // auth) even when no test calls AI. Later tasks inject fakes for AI/VEC.
+  "name": "knowledge-assistant",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-03-10",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ka-test-db", "database_id": "local-test-database-id", "migrations_dir": "migrations" }
+  ],
+  "vectorize": [{ "binding": "VEC", "index_name": "ka-test-vec" }],
+  "vars": { "ENVIRONMENT": "staging", "RETRIEVAL_MODE": "v2a", "ABSTAIN_MIN_SCORE": "0" }
+}
