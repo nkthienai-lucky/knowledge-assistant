@@ -46,3 +46,14 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 ## 2026-12-02 SUCCESS: Worker scaffold with token-first routing
 
 - What happened: `/api/health` open, everything else under `/api/` checked for the token before routing (401 before 404); token compared via SHA-256 digests and a non-early-exit XOR loop so length does not leak; fails closed when `STAGING_TOKEN` is unset. 10 offline tests, tsc and `wrangler deploy --dry-run --env staging` pass.
+
+## 2026-12-02 SUCCESS: retrieval tested with fakes over real local D1
+
+- What happened: `retrieve` (V2a/V2b), `rrf` and `ftsQuery` were built TDD with fake `AI`/`VEC` objects spread into a copy of `env` and a spying `DB` wrapper (records SQL, so "v2a never touches `chunks_fts`" is asserted). Real local D1 exercised FTS5 with quotes/operators and an NFD query against NFC text.
+- Why it matters: every FTS term is double-quoted and the query NFC-normalised, so user text cannot inject FTS5 syntax; the D1 lookup filters by namespace for both modes and drops orphan vector ids.
+- Next time: the 10 ms CPU budget is still unmeasured for this code; measure on staging before trusting the spike's 5 ms.
+
+## 2026-12-02 WARNING: a blank-secret test with a trimmed header proves little
+
+- What happened: the carried auth test (`STAGING_TOKEN` of "", "   ", undefined with header `Bearer x`) also passes without the new `trim()` check, because `x` never equals those secrets. The `trim()` guard is still in place (a secret of spaces would otherwise be matchable, though HTTP header trimming makes that hard to hit).
+- Next time: do not read a green test as proof of the guard; mutate the code to confirm a test can fail.

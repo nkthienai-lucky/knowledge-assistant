@@ -1,5 +1,6 @@
-import { SELF } from "cloudflare:test";
+import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { requireStagingToken } from "../src/auth";
 
 const base = "https://ka.test";
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
@@ -59,5 +60,20 @@ describe("staging token", () => {
   it("health stays open even with a bad token", async () => {
     const res = await SELF.fetch(`${base}/api/health`, { headers: bearer("wrong") });
     expect(res.status).toBe(200);
+  });
+});
+
+describe("requireStagingToken (direct call)", () => {
+  it("fails closed when STAGING_TOKEN is empty, whitespace-only or undefined", async () => {
+    for (const token of ["", "   ", "\t\n", undefined]) {
+      const req = new Request("https://ka.test/api/ask", { headers: bearer("x") });
+      const res = await requireStagingToken(req, { ...env, STAGING_TOKEN: token as unknown as string });
+      expect(res?.status).toBe(401);
+    }
+  });
+
+  it("returns null for the right token", async () => {
+    const req = new Request("https://ka.test/api/ask", { headers: bearer("test-staging-token") });
+    expect(await requireStagingToken(req, env)).toBeNull();
   });
 });

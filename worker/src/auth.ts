@@ -24,7 +24,7 @@ const unauthorized = () => json({ error: "unauthorized" }, 401);
 /** Returns a 401 Response when the bearer token is missing or wrong, else null. */
 export async function requireStagingToken(req: Request, env: Env): Promise<Response | null> {
   const expected = env.STAGING_TOKEN;
-  if (!expected) return unauthorized(); // fail closed when the secret is not set
+  if (!expected || expected.trim() === "") return unauthorized(); // fail closed when the secret is unset or blank
   const header = req.headers.get("authorization") ?? "";
   if (!header.startsWith(BEARER)) return unauthorized();
   return (await tokenMatches(header.slice(BEARER.length), expected)) ? null : unauthorized();

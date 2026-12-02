@@ -1,0 +1,149 @@
+import type { Env } from "./env";
+import { ftsQuery } from "./fts";
+
+export type Passage = {
+  chunkId: string;
+  docId: string;
+  pageStart: number;
+  pageEnd: number;
+  text: string;
+  /** Reranker score; higher is better. */
+  score: number;
+};
+
+export type RetrieveOptions = {
+  namespaces: string[];
+  mode: "v2a" | "v2b";
+  candidateK?: number;
+  finalK?: number;
+};
+
+const EMBED_MODEL = "@cf/qwen/qwen3-embedding-0.6b";
+const RERANK_MODEL = "@cf/baai/bge-reranker-base";
+const DEFAULT_CANDIDATE_K = 20;
+const DEFAULT_FINAL_K = 5;
+const MAX_NAMESPACES = 10;
+// D1 allows 100 bind parameters per statement: ids (<= candidateK) plus namespaces.
+const MAX_CANDIDATE_K = 50;
+
+// Narrow view of the AI binding; the response shapes were verified in the 2026-12-02 spike.
+type AiRunner = { run(model: string, input: unknown): Promise<unknown> };
+
+type ChunkRow = { id: string; doc_id: string; page_start: number; page_end: number; text: string };
+
+/** Reciprocal rank fusion. Ties keep first-seen order. */
+export function rrf(lists: string[][], k = 60): string[] {
+  const scores = new Map<string, number>();
+  for (const list of lists) {
+    for (let rank = 0; rank < list.length; rank += 1) {
+      const id = list[rank];
+      scores.set(id, (scores.get(id) ?? 0) + 1 / (k + rank + 1));
+    }
+  }
+  // Map iteration is insertion order and Array.sort is stable.
+  return [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+}
+
+const placeholders = (n: number) => Array.from({ length: n }, () => "?").join(",");
+
+async function embed(env: Env, query: string): Promise<number[]> {
+  const out = (await (env.AI as unknown as AiRunner).run(EMBED_MODEL, { text: [query] })) as {
+    data?: number[][];
+  };
+  const vector = out.data?.[0];
+  if (!Array.isArray(vector)) throw new Error("embedding response has no vector");
+  return vector;
+}
+
+async function vectorCandidates(env: Env, query: string, namespaces: string[], k: number): Promise<string[]> {
+  const vector = await embed(env, query);
+  const results = await Promise.all(
+    namespaces.map((namespace) => env.VEC.query(vector, { topK: k, namespace })),
+  );
+  const matches: { id: string; score: number }[] = [];
+  for (const r of results) for (const m of r.matches) matches.push({ id: m.id, score: m.score });
+  matches.sort((a, b) => b.score - a.score);
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const m of matches) {
+    if (!seen.has(m.id)) {
+      seen.add(m.id);
+      ids.push(m.id);
+    }
+  }
+  return ids; // caller cuts to k after any fusion
+}
+
+async function ftsCandidates(env: Env, query: string, namespaces: string[], k: number): Promise<string[]> {
+  const match = ftsQuery(query);
+  if (!match) return [];
+  const sql =
+    `SELECT chunk_id FROM chunks_fts WHERE chunks_fts MATCH ? AND namespace IN (${placeholders(namespaces.length)}) ` +
+    "ORDER BY bm25(chunks_fts) LIMIT ?";
+  const { results } = await env.DB.prepare(sql)
+    .bind(match, ...namespaces, k)
+    .all<{ chunk_id: string }>();
+  return results.map((r) => r.chunk_id);
+}
+
+export async function retrieve(env: Env, query: string, opts: RetrieveOptions): Promise<Passage[]> {
+  const { namespaces, mode } = opts;
+  const candidateK = opts.candidateK ?? DEFAULT_CANDIDATE_K;
+  const finalK = opts.finalK ?? DEFAULT_FINAL_K;
+  if (namespaces.length > MAX_NAMESPACES) throw new Error(`too many namespaces (max ${MAX_NAMESPACES})`);
+  if (!Number.isInteger(candidateK) || candidateK < 1 || candidateK > MAX_CANDIDATE_K) {
+    throw new Error(`candidateK must be an integer in 1..${MAX_CANDIDATE_K}`);
+  }
+  if (!Number.isInteger(finalK) || finalK < 1) throw new Error("finalK must be a positive integer");
+  if (namespaces.length === 0) return [];
+
+  let ids: string[];
+  if (mode === "v2b") {
+    const [vec, lex] = await Promise.all([
+      vectorCandidates(env, query, namespaces, candidateK),
+      ftsCandidates(env, query, namespaces, candidateK),
+    ]);
+    // Cut each list to candidateK first so one list cannot crowd out the other.
+    ids = rrf([vec.slice(0, candidateK), lex]).slice(0, candidateK);
+  } else {
+    ids = (await vectorCandidates(env, query, namespaces, candidateK)).slice(0, candidateK);
+  }
+  if (ids.length === 0) return [];
+
+  // The namespace filter is enforced here for both modes. Ids with no row
+  // (orphan vectors from a shorter re-ingest) are dropped by the join below.
+  const { results } = await env.DB.prepare(
+    `SELECT id, doc_id, page_start, page_end, text FROM chunks WHERE id IN (${placeholders(ids.length)}) ` +
+      `AND namespace IN (${placeholders(namespaces.length)})`,
+  )
+    .bind(...ids, ...namespaces)
+    .all<ChunkRow>();
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const rows: ChunkRow[] = [];
+  for (const id of ids) {
+    const row = byId.get(id);
+    if (row) rows.push(row);
+  }
+  if (rows.length === 0) return [];
+
+  const ranked = (await (env.AI as unknown as AiRunner).run(RERANK_MODEL, {
+    query,
+    contexts: rows.map((r) => ({ text: r.text })),
+  })) as { response?: { id: number; score: number }[] };
+
+  const passages: Passage[] = [];
+  for (const entry of ranked.response ?? []) {
+    const row = rows[entry.id];
+    if (!row || typeof entry.score !== "number") continue;
+    passages.push({
+      chunkId: row.id,
+      docId: row.doc_id,
+      pageStart: row.page_start,
+      pageEnd: row.page_end,
+      text: row.text,
+      score: entry.score,
+    });
+  }
+  passages.sort((a, b) => b.score - a.score);
+  return passages.slice(0, finalK);
+}
