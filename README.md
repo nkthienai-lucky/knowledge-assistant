@@ -4,4 +4,4 @@ Stage 5 capstone: a retrieval-augmented knowledge assistant over uploaded PDF do
 
 The design is in `AI-Engineer-Roadmap/docs/superpowers/specs/2026-12-02-capstone-stage-5-design.md`. That spec is a local-only document (the `docs/superpowers/` path is untracked and not pushed), so the link will not resolve on a clone.
 
-Current crates: `ka-chunk` (page-aware word-window chunker).
+Current crates: `ka-chunk` (page-aware word-window chunker), `ka-pdf` (per-page PDF text extraction with lopdf or pdf-extract, scanned-PDF and Vietnamese-diacritics quality checks).

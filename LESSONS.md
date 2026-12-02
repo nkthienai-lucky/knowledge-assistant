@@ -11,7 +11,7 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 ## 2026-12-02 WARNING: Rust/WASM is too slow for the Workers Free request path
 
 - What happened: measured query-path CPU time on Workers against the 10 ms Free limit. workers-rs: median 20 ms (p90 31 ms). Optimized Rust: 17.5 ms. Plain JS: 5 ms (max 9 ms).
-- Why: WASM instantiation and runtime overhead dominate a small request handler; only plain JS fits under 10 ms.
+- Why: likely WASM instantiation and runtime overhead on a small request handler, but this was not profiled. Only plain JS fit under 10 ms in the measurements.
 - Next time: the edge request path is TypeScript. Keep Rust for ingest/offline work. Measure CPU on the target plan's limit before choosing a language for a Worker.
 
 ## 2026-12-02 WARNING: building worker-build needed vendored OpenSSL
@@ -19,3 +19,9 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 - What happened: building `worker-build` failed for lack of OpenSSL; this WSL has no `libssl-dev` and no sudo, so it only built with vendored OpenSSL.
 - Why: a native-tls dependency links the system OpenSSL.
 - Next time: use `ureq` with rustls, not native-tls, in this repo. Avoid dependencies that need system C libraries.
+
+## 2026-12-02 WARNING: a literal "?" mojibake slips past check_diacritics
+
+- What happened: the Task 2 brief expected `check_diacritics("Ti?ng Vi?t ...")` to give a ratio below 0.9. The faithful Rust port (and the Python reference, run to confirm) gives 1.0 and `passed`, because `?` is excluded from the token class, so "Ti?ng" splits into the valid tokens "Ti" and "ng".
+- Why: the tokenizer treats `?` as a separator. Only real mojibake (U+FFFD replacement characters, or UTF-8 read as Latin-1) lowers the ratio (1/3 on both samples).
+- Next time: write tests from the reference's actual output, not from an assumed behaviour. The gate does not catch text where lost diacritics were replaced by a literal `?`; add a separate check if an extractor ever produces that.
