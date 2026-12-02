@@ -214,3 +214,8 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 - What happened: `RERANK=off` gave median 10 ms, p90 15 ms and 42% of requests over 10 ms (was 54-61%), dev smoke unchanged at 16/18 in scope and 6/6 abstain, median wall time 2.5 s. D1 removal and shorter rerank text had not moved the median; removing the rerank subrequest did.
 - Caveat: 24 questions cannot detect a quality loss; docs-qa showed a large one for a configuration without the reranker. The default is provisional until the M2 eval. With the reranker off `ABSTAIN_MIN_SCORE` is inert.
 - Next time: keep optional pipeline stages behind a config switch so they can be A/B tested on the real runtime and on the eval set, and record which metric each switch was judged on.
+
+## 2026-12-02 WARNING: the Free plan could not be verified through the API
+
+- What happened: the wrangler OAuth token cannot read subscriptions or billing (Authentication error), so "0 USD" is supported only by usage analytics (4,309 neurons, 1.5M queried dimensions) and by the documented fact that Free plans stop at their limits.
+- Next time: ask the owner to confirm the plan in the dashboard (Billing / Subscriptions) or create a token with the Billing Read permission; do not state "verified free" before that.
