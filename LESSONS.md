@@ -29,5 +29,5 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 ## 2026-12-02 WARNING: httpmock cannot script a response sequence; the ingest embed flow is only mock-tested
 
 - What happened: the retry test (first reply 429, then 200) needs a stateful server, which `httpmock` 0.7 does not offer without racing a second thread. The test uses a small scripted `TcpListener` server instead; `httpmock` covers batching, headers, 5xx and token redaction.
-- Why: matching is by request, not by call count. Also, no live Workers AI or Vectorize call was made in this task (no credentials), so the REST path, the response shape and `vectorize insert` re-run behaviour are unverified against the real services.
-- Next time: do one small real embed (a single text) and one real `load-corpus.sh` on staging before trusting the pipeline; confirm whether `vectorize insert` overwrites existing ids.
+- Why: matching is by request, not by call count. Also, no live Workers AI or Vectorize call was made in this task (no credentials), so the REST path, the response shape and `vectorize upsert` re-run behaviour are unverified against the real services.
+- Next time: do one small real embed (a single text) and one real `load-corpus.sh` on staging before trusting the pipeline; confirm that `vectorize upsert` overwrites existing ids (the plan said `insert`, which may skip them; the controller chose upsert).

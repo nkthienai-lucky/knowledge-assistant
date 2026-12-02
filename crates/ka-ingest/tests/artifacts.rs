@@ -38,6 +38,8 @@ fn chunk(doc: &str, ordinal: u32, text: &str) -> Chunk {
 
 fn db() -> Connection {
     let c = Connection::open_in_memory().unwrap();
+    // D1 enforces foreign keys; rusqlite does not unless asked.
+    c.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
     c.execute_batch(SCHEMA).unwrap();
     c
 }
@@ -152,7 +154,7 @@ fn opts(pdf: PathBuf, out: PathBuf, dry_run: bool) -> Opts {
 }
 
 fn mock_embedder(server: &MockServer) -> EmbedClient {
-    // Row count follows the request: answer by counting texts in the body.
+    // Always answers with exactly 3 vectors, so callers must produce 3 chunks.
     server.mock(|when, then| {
         when.method(POST)
             .path("/accounts/a/ai/run/@cf/qwen/qwen3-embedding-0.6b");
@@ -309,4 +311,75 @@ fn missing_credentials_fail_without_dry_run() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("CLOUDFLARE_API_TOKEN"));
+}
+
+#[test]
+fn dry_run_and_real_run_remove_each_others_stale_file() {
+    let dir = tmp("stale");
+    let pdf = dir.join("in.pdf");
+    std::fs::write(&pdf, make_pdf(&[LONG, LONG, LONG])).unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("vectors.ndjson"), "stale").unwrap();
+    run(&opts(pdf.clone(), out.clone(), true), None).unwrap();
+    assert!(out.join("chunks.jsonl").exists());
+    assert!(!out.join("vectors.ndjson").exists());
+
+    let server = MockServer::start();
+    let client = mock_embedder(&server);
+    run(&opts(pdf, out.clone(), false), Some(&client)).unwrap();
+    assert!(out.join("vectors.ndjson").exists());
+    assert!(!out.join("chunks.jsonl").exists());
+}
+
+#[test]
+fn namespace_is_validated() {
+    let dir = tmp("ns");
+    let pdf = dir.join("in.pdf");
+    std::fs::write(&pdf, make_pdf(&[LONG])).unwrap();
+    let too_long = "a".repeat(65);
+    for bad in [
+        "",
+        "Corpus",
+        "has space",
+        "a/b",
+        "caf\u{e9}",
+        too_long.as_str(),
+    ] {
+        let mut o = opts(pdf.clone(), dir.join("out"), true);
+        o.namespace = bad.to_string();
+        let err = run(&o, None).unwrap_err();
+        assert!(
+            matches!(err, IngestError::BadNamespace(_)),
+            "{bad:?}: {err:?}"
+        );
+        assert!(err.to_string().contains("[a-z0-9_-]"));
+    }
+    assert!(
+        !dir.join("out").exists(),
+        "nothing written on bad namespace"
+    );
+    for good in ["corpus", "a", "my_ns-2", "a".repeat(64).as_str()] {
+        let mut o = opts(pdf.clone(), dir.join("out"), true);
+        o.namespace = good.to_string();
+        run(&o, None).unwrap();
+    }
+}
+
+#[test]
+fn garbage_pdf_is_a_clean_error() {
+    let dir = tmp("garbage");
+    let pdf = dir.join("junk.pdf");
+    std::fs::write(
+        &pdf,
+        b"%PDF-1.7\n\x00\xff\xfe not really a pdf \x01\x02 endobj xref",
+    )
+    .unwrap();
+    for ex in [Extractor::Lopdf, Extractor::PdfExtract] {
+        let mut o = opts(pdf.clone(), dir.join("out"), true);
+        o.extractor = ex;
+        let err = run(&o, None).unwrap_err();
+        assert!(matches!(err, IngestError::Pdf(_)), "{ex:?}: {err:?}");
+    }
+    assert!(!dir.join("out").exists());
 }

@@ -52,6 +52,8 @@ pub enum IngestError {
         "no text layer: {empty} of {pages} pages have almost no text (scanned PDF); OCR is not supported"
     )]
     Scanned { pages: u32, empty: u32 },
+    #[error("invalid namespace {0:?}: must be 1-64 bytes of [a-z0-9_-]")]
+    BadNamespace(String),
     #[error("no text chunks were produced from the PDF")]
     NoChunks,
     #[error("embedding credentials are required unless --dry-run is set")]
@@ -67,9 +69,35 @@ fn write(path: &Path, content: &str) -> Result<(), IngestError> {
     })
 }
 
+/// Namespace rule: 1..=64 bytes of `[a-z0-9_-]`.
+pub fn validate_namespace(ns: &str) -> Result<(), IngestError> {
+    let ok = !ns.is_empty()
+        && ns.len() <= 64
+        && ns
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(IngestError::BadNamespace(ns.to_string()))
+    }
+}
+
+fn remove_stale(path: &Path) -> Result<(), IngestError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(IngestError::Write {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
 /// Extract, chunk, (embed) and write artifacts. Nothing is written until the
 /// PDF has passed the quality gate and, when not a dry run, embedding succeeded.
 pub fn run(opts: &Opts, client: Option<&EmbedClient>) -> Result<Summary, IngestError> {
+    validate_namespace(&opts.namespace)?;
     let bytes = std::fs::read(&opts.pdf).map_err(|source| IngestError::Read {
         path: opts.pdf.clone(),
         source,
@@ -116,12 +144,19 @@ pub fn run(opts: &Opts, client: Option<&EmbedClient>) -> Result<Summary, IngestE
         &opts.out.join("d1.sql"),
         &d1_sql(&meta, &chunks, &iso8601_utc(now)),
     )?;
+    // A dry-run set and a real set never coexist in one directory.
     match vectors {
-        Some(v) => write(
-            &opts.out.join("vectors.ndjson"),
-            &vectors_ndjson(&opts.namespace, &chunks, &v),
-        )?,
-        None => write(&opts.out.join("chunks.jsonl"), &chunks_jsonl(&chunks))?,
+        Some(v) => {
+            remove_stale(&opts.out.join("chunks.jsonl"))?;
+            write(
+                &opts.out.join("vectors.ndjson"),
+                &vectors_ndjson(&opts.namespace, &chunks, &v),
+            )?;
+        }
+        None => {
+            remove_stale(&opts.out.join("vectors.ndjson"))?;
+            write(&opts.out.join("chunks.jsonl"), &chunks_jsonl(&chunks))?;
+        }
     }
 
     Ok(Summary {

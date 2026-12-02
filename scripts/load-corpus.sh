@@ -8,9 +8,9 @@
 #
 # Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (or a wrangler login).
 # Re-running is safe for D1 (d1.sql deletes and re-inserts the document).
-# Unverified (never run live): `vectorize insert` may not overwrite vectors whose
-# ids already exist, so after changing a document's text check the index first
-# (delete the old vectors or use upsert).
+# Vectors are loaded with `vectorize upsert`, so reloads overwrite existing ids
+# (never run live yet). Vectors of chunks that no longer exist after a shorter
+# re-ingest are not removed.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -34,8 +34,8 @@ done
 
 wrangler() { npx --yes wrangler@4 "$@"; }
 
-echo "Inserting vectors into ka-${env_name}-vec ..."
-wrangler vectorize insert "ka-${env_name}-vec" --file "$out_dir/vectors.ndjson"
+echo "Upserting vectors into ka-${env_name}-vec ..."
+wrangler vectorize upsert "ka-${env_name}-vec" --file "$out_dir/vectors.ndjson"
 
 echo "Executing d1.sql on ka-${env_name}-db ..."
 wrangler d1 execute "ka-${env_name}-db" --remote --file "$out_dir/d1.sql"
