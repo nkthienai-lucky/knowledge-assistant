@@ -126,3 +126,10 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: with the provider unreachable the smoke gave 24/24 errors and 0/18, 0/6 outcomes; those counts say nothing about retrieval or abstention quality. Errors are counted separately from FAIL, which is what made this visible.
 - Next time: run `/api/diag/llm` first and stop if `reachable` is false; do not run 54 paid calls against a provider that is down.
+
+## 2026-12-02 FAILURE: `fetch(..., { redirect: "error" })` is rejected by the deployed runtime without a compatibility flag
+
+- What happened: the LLM provider looked unreachable from staging (`/api/diag/llm` `unreachable`, every `/api/ask` ended `stream_cut`). Root cause (found by the controller with a probe under `wrangler dev --remote`): Workers throw `Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.` The provider was reachable all along; the redacted error text (by design) hid the real message.
+- Why it was missed: 133 unit tests stubbed `fetch`, so the runtime rejection of the option was never exercised; and the local test workerd (1.20260310.1) does not know the flag at all ("No such compatibility flag"), so the flag cannot be added to `wrangler.test.jsonc`.
+- Fix: `"compatibility_flags": ["fetch_redirect_error"]` at the top level of `worker/wrangler.jsonc` (inherited by `env.staging`), kept `redirect: "error"` so the API key never follows a redirect; `test/config.test.ts` asserts the flag stays in the deploy config and that `llm.ts` and `diag.ts` still use `redirect: "error"` (mutation checked: removing the flag turns the test red).
+- Next time: smoke-test every outbound `fetch` option on the real runtime (`wrangler dev --remote` or a staging diag call) before relying on it; when an error message is deliberately redacted, make sure one place (a diag endpoint) can still surface a non-secret reason such as the exception name.

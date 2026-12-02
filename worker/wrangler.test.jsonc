@@ -5,6 +5,9 @@
   "name": "knowledge-assistant",
   "main": "src/index.ts",
   "compatibility_date": "2026-03-10",
+  // fetch_redirect_error is deliberately NOT set here: the bundled workerd
+  // (1.20260310.1) fails to start with "No such compatibility flag". It is set in
+  // wrangler.jsonc for deploys; tests stub fetch and cannot see the difference.
   "d1_databases": [
     { "binding": "DB", "database_name": "ka-test-db", "database_id": "local-test-database-id", "migrations_dir": "migrations" }
   ],

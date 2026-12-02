@@ -9,6 +9,10 @@
   "name": "knowledge-assistant",
   "main": "src/index.ts",
   "compatibility_date": "2026-03-10",
+  // Needed by llm.ts and diag.ts: fetch(..., { redirect: "error" }) keeps the API key
+  // from following redirects, and the runtime rejects the value without this flag.
+  // compatibility_flags is inherited by env.staging.
+  "compatibility_flags": ["fetch_redirect_error"],
   // LOCAL DEV / TEST ONLY: the ids below are placeholders, not deployed
   // resources. Real deploys use `--env staging`.
   "ai": { "binding": "AI" },
