@@ -166,6 +166,27 @@ afterEach(() => {
 });
 
 describe("POST /api/ask", () => {
+  it("logs phase durations and counts without logging user content", async () => {
+    const { env: e } = await fivePassages();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(llmBody([delta("Câu trả lời [1]"), DONE]));
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const evs = await events(await call(ask({ question: "private question text" }), e));
+
+    expect(evs.at(-1)?.event).toBe("done");
+    expect(log).toHaveBeenCalledTimes(1);
+    const record = JSON.parse(String(log.mock.calls[0][0])) as Record<string, unknown>;
+    expect(record).toMatchObject({
+      route: "/api/ask",
+      mode: "v2a",
+      phases: { retrieveMs: expect.any(Number), llmStreamMs: expect.any(Number), finalizeMs: expect.any(Number) },
+      passageCount: 5,
+      outcome: "done",
+    });
+    expect(JSON.stringify(record)).not.toContain("private question text");
+    expect(JSON.stringify(record)).not.toContain("Câu trả lời");
+  });
+
   it("streams sources -> token... -> done in order", async () => {
     const { env: e } = await fivePassages();
     const spy = vi

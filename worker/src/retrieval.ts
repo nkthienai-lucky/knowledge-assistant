@@ -20,6 +20,9 @@ export type RetrieveOptions = {
 
 const EMBED_MODEL = "@cf/qwen/qwen3-embedding-0.6b";
 const RERANK_MODEL = "@cf/baai/bge-reranker-base";
+// bge-reranker-base reads about 512 tokens (roughly 2000 characters), so the tail of a longer chunk
+// is ignored anyway; sending only the head saves Worker CPU and Workers AI neurons (free quota).
+export const RERANK_MAX_CHARS = 1500;
 const DEFAULT_CANDIDATE_K = 20;
 const DEFAULT_FINAL_K = 5;
 const MAX_NAMESPACES = 10;
@@ -44,6 +47,14 @@ export function rrf(lists: string[][], k = 60): string[] {
   return [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
 }
 
+/** Head of the chunk for the reranker, without a split surrogate pair at the cut. */
+export function rerankText(text: string): string {
+  let s = text.slice(0, RERANK_MAX_CHARS);
+  const last = s.charCodeAt(s.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) s = s.slice(0, -1);
+  return s;
+}
+
 const placeholders = (n: number) => Array.from({ length: n }, () => "?").join(",");
 
 async function embed(env: Env, query: string): Promise<number[]> {
@@ -55,13 +66,35 @@ async function embed(env: Env, query: string): Promise<number[]> {
   return vector;
 }
 
-async function vectorCandidates(env: Env, query: string, namespaces: string[], k: number): Promise<string[]> {
+/** A chunk row rebuilt from Vectorize metadata (written by ka-ingest), or null when incomplete. */
+function rowFromMetadata(id: string, md: Record<string, unknown> | undefined): ChunkRow | null {
+  if (!md) return null;
+  const { doc_id, page_start, page_end, text } = md;
+  if (typeof doc_id !== "string" || typeof text !== "string" || text === "") return null;
+  if (typeof page_start !== "number" || typeof page_end !== "number") return null;
+  return { id, doc_id, page_start, page_end, text };
+}
+
+async function vectorCandidates(
+  env: Env,
+  query: string,
+  namespaces: string[],
+  k: number,
+  inline: Map<string, ChunkRow>,
+): Promise<string[]> {
   const vector = await embed(env, query);
+  // returnMetadata "all" lets the chunk text come back with the match, which saves the D1 lookup.
   const results = await Promise.all(
-    namespaces.map((namespace) => env.VEC.query(vector, { topK: k, namespace })),
+    namespaces.map((namespace) => env.VEC.query(vector, { topK: k, namespace, returnMetadata: "all" })),
   );
   const matches: { id: string; score: number }[] = [];
-  for (const r of results) for (const m of r.matches) matches.push({ id: m.id, score: m.score });
+  for (const r of results) {
+    for (const m of r.matches) {
+      matches.push({ id: m.id, score: m.score });
+      const row = rowFromMetadata(m.id, m.metadata as Record<string, unknown> | undefined);
+      if (row) inline.set(m.id, row);
+    }
+  }
   matches.sort((a, b) => b.score - a.score);
   const seen = new Set<string>();
   const ids: string[] = [];
@@ -98,27 +131,33 @@ export async function retrieve(env: Env, query: string, opts: RetrieveOptions): 
   if (namespaces.length === 0) return [];
 
   let ids: string[];
+  const inline = new Map<string, ChunkRow>(); // rows already carried by the vector matches
   if (mode === "v2b") {
     const [vec, lex] = await Promise.all([
-      vectorCandidates(env, query, namespaces, candidateK),
+      vectorCandidates(env, query, namespaces, candidateK, inline),
       ftsCandidates(env, query, namespaces, candidateK),
     ]);
     // Cut each list to candidateK first so one list cannot crowd out the other.
     ids = rrf([vec.slice(0, candidateK), lex]).slice(0, candidateK);
   } else {
-    ids = (await vectorCandidates(env, query, namespaces, candidateK)).slice(0, candidateK);
+    ids = (await vectorCandidates(env, query, namespaces, candidateK, inline)).slice(0, candidateK);
   }
   if (ids.length === 0) return [];
 
-  // The namespace filter is enforced here for both modes. Ids with no row
-  // (orphan vectors from a shorter re-ingest) are dropped by the join below.
-  const { results } = await env.DB.prepare(
-    `SELECT id, doc_id, page_start, page_end, text FROM chunks WHERE id IN (${placeholders(ids.length)}) ` +
-      `AND namespace IN (${placeholders(namespaces.length)})`,
-  )
-    .bind(...ids, ...namespaces)
-    .all<ChunkRow>();
-  const byId = new Map(results.map((r) => [r.id, r]));
+  // Ids whose metadata carried the text need no lookup (the vector query was already limited to
+  // the requested namespaces). The rest (older vectors without text, FTS-only hits) come from D1,
+  // where the namespace filter is enforced and ids with no row (orphan vectors) are dropped.
+  const missing = ids.filter((id) => !inline.has(id));
+  const byId = new Map<string, ChunkRow>(inline);
+  if (missing.length > 0) {
+    const { results } = await env.DB.prepare(
+      `SELECT id, doc_id, page_start, page_end, text FROM chunks WHERE id IN (${placeholders(missing.length)}) ` +
+        `AND namespace IN (${placeholders(namespaces.length)})`,
+    )
+      .bind(...missing, ...namespaces)
+      .all<ChunkRow>();
+    for (const r of results) byId.set(r.id, r);
+  }
   const rows: ChunkRow[] = [];
   for (const id of ids) {
     const row = byId.get(id);
@@ -128,7 +167,7 @@ export async function retrieve(env: Env, query: string, opts: RetrieveOptions): 
 
   const ranked = (await (env.AI as unknown as AiRunner).run(RERANK_MODEL, {
     query,
-    contexts: rows.map((r) => ({ text: r.text })),
+    contexts: rows.map((r) => ({ text: rerankText(r.text) })),
   })) as { response?: { id: number; score: number }[] };
 
   const passages: Passage[] = [];

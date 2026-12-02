@@ -1,9 +1,9 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
-import { retrieve } from "../src/retrieval";
+import { RERANK_MAX_CHARS, retrieve } from "../src/retrieval";
 
-type Match = { id: string; score: number };
+type Match = { id: string; score: number; metadata?: Record<string, unknown> };
 
 interface Fakes {
   /** namespace -> vector matches returned by VEC.query */
@@ -16,12 +16,13 @@ interface Recorder {
   env: Env;
   sql: string[];
   vecCalls: { topK: number; namespace: string }[];
+  vecReturnMetadata: unknown[];
   rerankContexts: string[][];
   aiCalls: string[];
 }
 
 function makeEnv(fakes: Fakes = {}): Recorder {
-  const rec: Recorder = { env: undefined as unknown as Env, sql: [], vecCalls: [], rerankContexts: [], aiCalls: [] };
+  const rec: Recorder = { env: undefined as unknown as Env, sql: [], vecCalls: [], vecReturnMetadata: [], rerankContexts: [], aiCalls: [] };
   const AI = {
     async run(model: string, input: { text?: string[]; query?: string; contexts?: { text: string }[] }) {
       rec.aiCalls.push(model);
@@ -37,8 +38,9 @@ function makeEnv(fakes: Fakes = {}): Recorder {
     },
   };
   const VEC = {
-    async query(_v: number[], opts: { topK: number; namespace: string }) {
+    async query(_v: number[], opts: { topK: number; namespace: string; returnMetadata?: unknown }) {
       rec.vecCalls.push({ topK: opts.topK, namespace: opts.namespace });
+      rec.vecReturnMetadata.push(opts.returnMetadata);
       return { matches: fakes.vectors?.[opts.namespace] ?? [] };
     },
   };
@@ -247,3 +249,50 @@ describe("retrieve", () => {
     ]);
   });
 });
+
+describe("retrieve with chunk text in vector metadata", () => {
+  const md = (doc: string, text: string, page = 3) => ({ doc_id: doc, page_start: page, page_end: page + 1, text });
+
+  it("asks for metadata and skips the chunks lookup when every match carries the text", async () => {
+    const rec = makeEnv({
+      vectors: { a: [{ id: "m1", score: 0.9, metadata: md("d1", "alpha") }, { id: "m2", score: 0.8, metadata: md("d1", "beta") }] },
+      rerank: (t) => (t === "beta" ? 1 : 0.5),
+    });
+    const out = await retrieve(rec.env, "q", { namespaces: ["a"], mode: "v2a" });
+    expect(rec.vecReturnMetadata).toEqual(["all"]);
+    expect(rec.sql.filter((q) => q.includes("FROM chunks WHERE"))).toEqual([]);
+    expect(out[0]).toEqual({ chunkId: "m2", docId: "d1", pageStart: 3, pageEnd: 4, text: "beta", score: 1 });
+  });
+
+  it("looks up only the ids whose metadata is missing or incomplete", async () => {
+    await seed([{ id: "old", ns: "a", text: "from d1", page: 7 }]);
+    const rec = makeEnv({
+      vectors: {
+        a: [
+          { id: "new", score: 0.9, metadata: md("d1", "from metadata") },
+          { id: "old", score: 0.8 },
+          { id: "bad", score: 0.7, metadata: { doc_id: "d1", page_start: 1, page_end: 1, text: "" } },
+        ],
+      },
+    });
+    const out = await retrieve(rec.env, "q", { namespaces: ["a"], mode: "v2a" });
+    expect(out.map((p) => p.chunkId).sort()).toEqual(["new", "old"]); // "bad" has no row anywhere
+    expect(rec.sql.filter((q) => q.includes("FROM chunks WHERE"))).toHaveLength(1);
+    expect(out.find((p) => p.chunkId === "old")?.pageStart).toBe(7);
+  });
+});
+
+describe("rerank input length", () => {
+  it("sends only the head of long chunks to the reranker but returns the full text", async () => {
+    const long = "a".repeat(RERANK_MAX_CHARS - 1) + "😀" + "tail".repeat(500);
+    const rec = makeEnv({
+      vectors: { a: [{ id: "L", score: 0.9, metadata: { doc_id: "d", page_start: 1, page_end: 1, text: long } }] },
+    });
+    const out = await retrieve(rec.env, "q", { namespaces: ["a"], mode: "v2a" });
+    const sent = rec.rerankContexts[0][0];
+    expect(sent.length).toBeLessThanOrEqual(RERANK_MAX_CHARS);
+    expect(sent).toBe("a".repeat(RERANK_MAX_CHARS - 1)); // the emoji straddles the cut and is dropped whole
+    expect(out[0].text).toBe(long);
+  });
+});
+

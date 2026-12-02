@@ -24,6 +24,8 @@ scripts/load-corpus.sh staging out/
 
 It refuses PDFs without a text layer (scanned) and prints `doc_id`, pages, empty pages and chunk count. The D1 schema is `worker/migrations/0001_init.sql`.
 
+Each vector's metadata carries `doc_id`, the page range and the chunk `text` (left out when the text exceeds 9 KiB, because Vectorize allows 10 KiB of metadata per vector). The Worker reads the text from the match, so the answer path makes no D1 call; ids without text (older vectors, FTS-only hits in V2b) still fall back to D1. After upgrading, re-run `ka-ingest` and `scripts/load-corpus.sh` so existing vectors get the text. Only the first 1500 characters of each chunk go to the reranker (it reads about 512 tokens), which saves CPU and Workers AI neurons; the prompt still uses the full chunk.
+
 The public demo corpus (two Vietnamese CC BY 4.0 PDFs, with source, licence, SHA-256 and dry-run results) is listed in [`corpus/README.md`](corpus/README.md). It is not loaded into production in M1.
 
 ## Worker (TypeScript, `worker/`)
@@ -49,6 +51,7 @@ Response: `200 text/event-stream; charset=utf-8`, `Cache-Control: no-cache`. Eac
 - `truncated: true` means the model stopped at `max_tokens` (`finish_reason: "length"`).
 - Error codes: `llm_not_configured` (an `LLM_*` secret is missing; which one is never said), `retrieval_failed` (Workers AI, Vectorize or D1 failed), `timeout` (no LLM byte for 30 s), `http_<status>` (LLM HTTP error), `stream_cut` (LLM stream broke, malformed, error frame, transport failure or redirect), `internal` (anything else, including a non-numeric `ABSTAIN_MIN_SCORE`). Events and logs carry only the code.
 - If the client disconnects, the LLM request is aborted and the ping timer cleared.
+- Each completed server-side ask logs one JSON diagnostic record (`console.info`) with `mode`, wall-clock `totalMs`, `passageCount`, `outcome`, and available phase durations (`retrieveMs`, `llmStreamMs`, `finalizeMs`). It contains no question, answer, passage text, provider URL or secret. These are wall-clock timings for latency investigation, not per-phase Workers CPU measurements; CPU acceptance is still evaluated from `wrangler tail` `cpuTime`.
 
 ### `GET /api/diag/llm`
 

@@ -145,3 +145,57 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 - What happened: all 24 dev questions ran with no errors and no truncation. Cited pages met gold on 15/18 in-scope questions (reasoning 3/6; q19, q21 wrong pages, q33 abstained) and all 6 out-of-scope questions abstained. Median wall time 4.4 s but a tail up to 76 s (8 of 24 above 20 s) from the provider.
 - Why it matters: retrieval plus citation validation works end to end on the real corpus; reasoning questions are the weak spot; the latency tail needs a look before any user-facing use.
 - Next time: record the latency tail in the M2 eval and consider a Worker-side first-token timeout if it persists.
+
+## 2026-12-02 WARNING: per-phase ask diagnostics are wall time, not CPU
+
+- What happened: added `performance.now()` timings around retrieval, LLM streaming and citation finalization to help distinguish latency sources without recording user content.
+- Why it matters: these spans include time waiting on Workers AI, Vectorize, D1 and the external LLM; they cannot explain which phase consumed the Workers CPU budget. Only `cpuTime` from the Worker runtime/tail measures that budget.
+- Next time: use the new phase timings to investigate end-to-end latency; profile CPU with supported runtime instrumentation or controlled A/B measurements before claiming a CPU bottleneck.
+
+## 2026-12-02 SUCCESS: per-step CPU profile via cumulative diag steps
+
+- What happened: `performance.now()` cannot show CPU in Workers (it advances only on I/O), so a staging-only `/api/diag/cpu?step=` runs the pipeline cut at noop, embed, vec, d1, rerank and the tail `cpuTime` differences give per-step CPU. Means: 0.24, 1.07, 2.27, 3.77, 6.14 ms. Rerank is the largest step (+2.4 ms); retrieval is about 6 ms of the 11 ms full-ask median.
+- Why it matters: the other ~5 ms is in the ask path itself (SSE, prompt, LLM fetch and stream), which these steps do not cover.
+- Next time: add an `llm` step (or a retrieval-free ask) to split that remainder before optimising; interleave steps round-robin and compare means because cpuTime is an integer.
+
+## 2026-12-02 WARNING: ask overhead profile shows several roughly equal 2.5-3 ms slices, two unexplained
+
+- What happened: cumulative probe steps (20 rounds) gave means retrieve 8.42, prompt 10.90, llm 13.40, ask 16.25 ms. Each slice is about 2.5-3 ms: real `retrieval.ts` vs inline calls (+3.0, unexpected), `buildMessages` (+2.5, unexpected for string work), outbound LLM stream (+2.5), SSE wrapper (+2.85).
+- Why it matters: no single cause explains the miss; three small fixed costs plus retrieval add up. Because each step re-runs the previous ones, drift and noise accumulate, so single slices are not trustworthy.
+- Next time: before optimising, measure the suspicious slices in isolation (a step that only runs `buildMessages` on canned passages; a step that runs the old inline code and `retrieve()` back to back in one request) and use 30+ rounds.
+
+## 2026-12-02 WARNING: cumulative CPU probes in one loop gave false slices; isolate before concluding
+
+- What happened: the first full-loop profile (retrieve, prompt, llm, ask interleaved) reported `retrieval.ts` +3 ms and `buildMessages` +2.5 ms. Isolated runs showed both are noise (`buildMessages` about 0.03 ms per call, `retrieval.ts` about 0.5 ms over inline). Re-running only retrieve, llm and ask gave retrieve 4.63, llm 9.44, ask 12.50 ms, consistent with the real ask median of 11 ms.
+- Why: cpuTime is an integer ms, each step re-runs the previous ones, and steps share an isolate, so the LLM steps seem to inflate the steps that follow (a hypothesis, not proven).
+- Next time: profile cheap steps and expensive/IO-heavy steps in separate runs, check any surprising slice with an isolated probe (repeat the call 1x and 50x), and never record a slice as a finding from one cumulative run.
+
+## 2026-12-02 SUCCESS: CPU of /api/ask located
+
+- Retrieval about 4.6 ms, LLM call and stream parsing about 4.8 ms (largest), SSE layer about 3 ms, total median 11 ms. The miss against the 10 ms target is spread over three parts, so one fix will not be enough.
+
+## 2026-12-02 SUCCESS: LLM + SSE CPU is mostly per-subrequest runtime cost, not JS work
+
+- What happened: isolated probes show the SSE layer costs about 0.6 ms fixed plus 0.01 ms per event, logging 0.1-0.2 ms, `buildMessages` 0.03 ms, and a plain LLM `fetch` 1.84 ms; embed, Vectorize, D1, rerank each cost about 0.8-1.7 ms. About 3 ms between the `llm` and `ask` probes stays unexplained.
+- Why it matters: micro-optimising the stream parser or token events would save under 1 ms and was not done. The levers are fewer subrequests (chunk text in Vectorize metadata instead of a D1 lookup, a smaller or skipped rerank) or a higher CPU budget.
+- Next time: probe the cheap candidates in isolation before writing optimisation code; a CPU target near the per-subrequest floor needs a design change, not tuning.
+
+## 2026-12-02 FAILURE: leaked `wrangler tail` processes made the CPU scripts fail with "tail never connected"
+
+- What happened: each time a measurement was cut by a shell timeout, its background `wrangler tail` kept running (12 were found, up to 2 hours old). Cloudflare allows only a limited number of tail sessions per Worker, so later `measure-cpu.sh` runs failed to connect or captured only part of the events (28 of 60 in the last run).
+- Next time: before a measurement run `pgrep -f "wrangler tail"` and kill leftovers; give scripts a `trap` that kills the tail on every exit (the script does, but a timeout kill of the parent skips it), run long measurements with `run_in_background` instead of a foreground `timeout`, and treat "events < requests" as a sampling problem, not a result.
+
+## 2026-12-02 WARNING: Workers AI embedding call returned HTTP 400 once, then worked
+
+- What happened: `ka-ingest` failed with `embedding request failed with HTTP status 400` on the first try; the identical command succeeded a minute later, and direct calls with the same payload size also worked. Cause not found; the error text hides the response body on purpose.
+- Next time: retry once before debugging; if it recurs, add the Cloudflare error `code` (never the token) to the error message.
+
+## 2026-12-02 WARNING: M1 CPU target missed; D1 removal and rerank cut did not move the median
+
+- What happened: storing chunk text in Vectorize metadata (no D1 call) and cutting rerank input to 1500 characters left the median at 12-13.5 ms (60-request run, only 28 tail events captured) versus 11 ms before; the 100-request run before the change had median 11 and 100 outcomes `ok`. Probes had suggested payload size mattered, but the isolated probe differences (about 0.7 ms) were inside the noise.
+- Why it matters: CPU is about 1-2 ms per subrequest, so the Free 10 ms line is only reachable by removing subrequests (for example the rerank). No request ended `exceededCpu` in 160 sequential requests, but Cloudflare says consistent overuse is terminated.
+- Next time: measure under concurrent load and with 100+ captured events before claiming either a pass or a failure; decide the acceptance rule with the owner instead of changing it silently.
+
+## 2026-12-02 SUCCESS: answer latency tail gone in the last smoke
+
+- Median wall time 3.2 s and max 6.6 s on 24 dev questions (before: 4.4 s and 76 s). Likely provider-side variation rather than a Worker change; one run only.

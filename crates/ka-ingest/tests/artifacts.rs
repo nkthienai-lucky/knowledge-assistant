@@ -383,3 +383,31 @@ fn garbage_pdf_is_a_clean_error() {
     }
     assert!(!dir.join("out").exists());
 }
+
+#[test]
+fn vector_metadata_carries_text_unless_too_large() {
+    use ka_ingest::artifacts::{MAX_META_TEXT_BYTES, vectors_ndjson};
+    let mk = |i: u32, text: String| Chunk {
+        id: format!("d:{i:05}"),
+        doc_id: "d".into(),
+        ordinal: i,
+        page_start: 1,
+        page_end: 2,
+        text,
+    };
+    let chunks = vec![
+        mk(0, "Tiếng Việt \"quoted\"\nline".into()),
+        mk(1, "x".repeat(MAX_META_TEXT_BYTES + 1)),
+    ];
+    let nd = vectors_ndjson("corpus", &chunks, &[vec![0.0; 4], vec![0.0; 4]]);
+    let rows: Vec<serde_json::Value> = nd
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rows[0]["metadata"]["text"], "Tiếng Việt \"quoted\"\nline");
+    assert!(
+        rows[1]["metadata"].get("text").is_none(),
+        "oversize text is left out"
+    );
+    assert!(rows[1]["metadata"]["page_end"] == 2);
+}

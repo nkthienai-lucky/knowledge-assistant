@@ -3,7 +3,7 @@
 #
 # Usage: scripts/measure-cpu.sh <base-url> <n>
 #   <base-url>  e.g. https://knowledge-assistant-staging.<account>.workers.dev
-#   <n>         number of dev questions to send (1..100; cycles through the dev split)
+#   <n>         number of dev questions to send (1..200; cycles through the dev split)
 #
 # Runs `wrangler tail knowledge-assistant-staging --format json` in the background,
 # sends <n> POST /api/ask requests (one at a time), then prints
@@ -20,8 +20,8 @@ if [[ $# -ne 2 ]]; then
 fi
 base=${1%/}
 n=$2
-if [[ ! "$n" =~ ^[0-9]+$ ]] || (( n < 1 || n > 100 )); then
-  echo "error: <n> must be an integer 1..100" >&2
+if [[ ! "$n" =~ ^[0-9]+$ ]] || (( n < 1 || n > 200 )); then
+  echo "error: <n> must be an integer 1..200" >&2
   exit 2
 fi
 
@@ -97,6 +97,7 @@ tail_pid=
 node -e '
   const fs = require("fs");
   const cpu = [];
+  const outcomes = {};
   // The tail prints pretty-printed JSON objects back to back (not one per line):
   // split them by tracking brace depth outside of strings.
   const text = fs.readFileSync(process.argv[1], "utf8");
@@ -115,7 +116,10 @@ node -e '
       let e;
       try { e = JSON.parse(text.slice(start, i + 1)); } catch { continue; }
       const url = e.event && e.event.request && e.event.request.url;
-      if (url && url.includes("/api/ask") && typeof e.cpuTime === "number") cpu.push(e.cpuTime);
+      if (url && url.includes("/api/ask") && typeof e.cpuTime === "number") {
+        cpu.push(e.cpuTime);
+        outcomes[e.outcome] = (outcomes[e.outcome] || 0) + 1;
+      }
     }
   }
   if (cpu.length === 0) { console.error("no cpuTime events captured"); process.exit(1); }
@@ -124,6 +128,7 @@ node -e '
   const median = cpu.length % 2 ? cpu[(cpu.length - 1) / 2] : (cpu[cpu.length / 2 - 1] + cpu[cpu.length / 2]) / 2;
   console.log(`events: ${cpu.length}`);
   console.log(`cpuTime ms  min ${cpu[0]}  median ${median}  p90 ${q(0.9)}  max ${cpu[cpu.length - 1]}`);
+  console.log("outcomes: " + JSON.stringify(outcomes));
   console.log(`requests over 10 ms: ${cpu.filter((x) => x > 10).length}`);
   console.log(median < 10 ? "median < 10 ms: PASS" : "median < 10 ms: FAIL");
 ' "$tmp/tail.jsonl"

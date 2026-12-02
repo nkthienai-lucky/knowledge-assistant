@@ -102,46 +102,74 @@ function fail(sink: SseSink, code: string): void {
 }
 
 async function answer(env: Env, { question, mode }: AskRequest, sink: SseSink): Promise<void> {
-  const cfg = llmConfig(env);
-  if (!cfg) return fail(sink, "llm_not_configured");
-  const threshold = minScore(env);
-  if (!Number.isFinite(threshold)) return fail(sink, "internal"); // misconfigured var: fail closed
-
-  let passages: Passage[];
+  const phases: Record<string, number> = {};
+  let outcome = "error";
+  let passageCount = 0;
+  const requestStarted = performance.now();
   try {
-    passages = await retrieve(env, question, { namespaces: NAMESPACES, mode });
-  } catch {
-    return fail(sink, "retrieval_failed");
-  }
-  if (sink.signal.aborted) return;
+    const cfg = llmConfig(env);
+    if (!cfg) return fail(sink, "llm_not_configured");
+    const threshold = minScore(env);
+    if (!Number.isFinite(threshold)) return fail(sink, "internal"); // misconfigured var: fail closed
 
-  const top = passages.reduce((m, p) => Math.max(m, p.score), Number.NEGATIVE_INFINITY);
-  if (passages.length === 0 || top < threshold) {
-    sink.send("sources", []);
-    sink.send("done", { abstained: true, cited: [], answer: ABSTAIN } satisfies Done);
-    return;
-  }
-
-  sink.send("sources", sources(passages));
-  let text = "";
-  let truncated = false;
-  try {
-    const onFinish = (reason: string) => {
-      if (reason === "length") truncated = true;
-    };
-    for await (const t of streamChat(cfg, buildMessages(question, passages), sink.signal, onFinish)) {
-      text += t;
-      sink.send("token", { t });
+    let passages: Passage[];
+    const retrieveStarted = performance.now();
+    try {
+      passages = await retrieve(env, question, { namespaces: NAMESPACES, mode });
+      phases.retrieveMs = Math.round(performance.now() - retrieveStarted);
+    } catch {
+      phases.retrieveMs = Math.round(performance.now() - retrieveStarted);
+      return fail(sink, "retrieval_failed");
     }
-  } catch (e) {
-    if (sink.signal.aborted) return; // client went away: nobody to tell
-    return fail(sink, e instanceof LlmError ? e.code : "internal");
-  }
+    passageCount = passages.length;
+    if (sink.signal.aborted) return;
 
-  const check = validateCitations(text, passages.length);
-  const done: Done = { abstained: check.abstained, cited: check.cited, answer: check.abstained ? ABSTAIN : text };
-  if (truncated) done.truncated = true;
-  sink.send("done", done);
+    const top = passages.reduce((m, p) => Math.max(m, p.score), Number.NEGATIVE_INFINITY);
+    if (passages.length === 0 || top < threshold) {
+      sink.send("sources", []);
+      sink.send("done", { abstained: true, cited: [], answer: ABSTAIN } satisfies Done);
+      outcome = "abstained";
+      return;
+    }
+
+    sink.send("sources", sources(passages));
+    let text = "";
+    let truncated = false;
+    const llmStarted = performance.now();
+    try {
+      const onFinish = (reason: string) => {
+        if (reason === "length") truncated = true;
+      };
+      for await (const t of streamChat(cfg, buildMessages(question, passages), sink.signal, onFinish)) {
+        text += t;
+        sink.send("token", { t });
+      }
+      phases.llmStreamMs = Math.round(performance.now() - llmStarted);
+    } catch (e) {
+      phases.llmStreamMs = Math.round(performance.now() - llmStarted);
+      if (sink.signal.aborted) return; // client went away: nobody to tell
+      return fail(sink, e instanceof LlmError ? e.code : "internal");
+    }
+
+    const finalizeStarted = performance.now();
+    const check = validateCitations(text, passages.length);
+    const done: Done = { abstained: check.abstained, cited: check.cited, answer: check.abstained ? ABSTAIN : text };
+    if (truncated) done.truncated = true;
+    sink.send("done", done);
+    phases.finalizeMs = Math.round(performance.now() - finalizeStarted);
+    outcome = check.abstained ? "abstained" : "done";
+  } finally {
+    if (!sink.signal.aborted) {
+      console.info(JSON.stringify({
+        route: "/api/ask",
+        mode,
+        phases,
+        totalMs: Math.round(performance.now() - requestStarted),
+        passageCount,
+        outcome,
+      }));
+    }
+  }
 }
 
 /**

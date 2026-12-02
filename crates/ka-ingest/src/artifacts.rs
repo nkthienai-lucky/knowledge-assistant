@@ -31,7 +31,14 @@ struct VectorMeta<'a> {
     doc_id: &'a str,
     page_start: u32,
     page_end: u32,
+    /// Chunk text, so the Worker can answer without a D1 lookup. Left out when it would
+    /// push the metadata past the Vectorize 10 KiB limit; the Worker then falls back to D1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<&'a str>,
 }
+
+/// Vectorize allows 10 KiB of metadata per vector; keep room for the other fields.
+pub const MAX_META_TEXT_BYTES: usize = 9 * 1024;
 
 #[derive(Serialize)]
 struct VectorLine<'a> {
@@ -54,6 +61,7 @@ pub fn vectors_ndjson(namespace: &str, chunks: &[Chunk], vectors: &[Vec<f32>]) -
                 doc_id: &c.doc_id,
                 page_start: c.page_start,
                 page_end: c.page_end,
+                text: (c.text.len() <= MAX_META_TEXT_BYTES).then_some(c.text.as_str()),
             },
         };
         out.push_str(&serde_json::to_string(&line).expect("serializable"));
