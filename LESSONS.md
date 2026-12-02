@@ -199,3 +199,12 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 ## 2026-12-02 SUCCESS: answer latency tail gone in the last smoke
 
 - Median wall time 3.2 s and max 6.6 s on 24 dev questions (before: 4.4 s and 76 s). Likely provider-side variation rather than a Worker change; one run only.
+
+## 2026-12-02 SUCCESS: load test and real usage confirm the Free-tier setup holds for short bursts
+
+- 128 concurrent requests (concurrency 8 and 20): no Workers CPU kill, only 3 `http_429` from the LLM provider at concurrency 20. Real analytics: 4,309 of 10,000 neurons and 1.5M of 30M queried dimensions used on a day with about 900 reranks of testing.
+- Next time: put a concurrency cap and a daily quota in front of the LLM before any public link; measure `exceededCpu` over a longer, sustained load; check the account plan with a token that can read subscriptions.
+
+## 2026-12-02 WARNING: `pkill -f "wrangler tail"` matched the shell running it
+
+- What happened: the pattern also matched the command line of the tool shell, which killed the shell (exit 144). Use `pkill -f "[w]rangler tail"` or kill by PID.
