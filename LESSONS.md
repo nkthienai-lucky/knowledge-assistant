@@ -74,3 +74,8 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 - What happened: `validateCitations` only matched clean integer lists, so `[3-9]`, `[1, 7-9]`, `［7］` were silently ignored and `"A [1]. B [3-9]."` with 5 passages was accepted as citing only [1], while the shown text pointed at passage 9. Found in task review, not by my tests.
 - Why: I treated "not a citation" and "unparseable citation" as the same thing; the second must fail closed.
 - Next time: for any validator, enumerate near-miss forms of the thing being validated and make them reject, not pass. Fix: a looser digit-bearing bracket pattern; any match that is not a clean group abstains (commit "fix: reject unrecognised citation forms").
+
+## 2026-12-02 WARNING: vi.waitFor advances fake timers
+
+- What happened: in the diag timeout test, `vi.waitFor` polled while fake timers were on and, as documented by vitest, advanced fake time on every poll; the "not aborted at 29.999 s" assertion failed because the clock had already moved past 30 s. The ask ping test passed by luck with the same pattern.
+- Next time: with fake timers, poll with a real `setTimeout` captured at module load (`until()` in `worker/test/ask.test.ts`), and assert both sides of a timing edge (nothing at 14.999 s, a ping at 15 s).

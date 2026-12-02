@@ -61,7 +61,10 @@ class SseParser {
 /**
  * POST {baseUrl}/chat/completions with stream:true and yield each non-empty
  * choices[0].delta.content. Throws LlmError("http_<status>" | "timeout" | "stream_cut");
- * a caller abort (`signal`) rethrows the abort reason instead. `timeoutMs` bounds the wait
+ * a caller abort (`signal`) rethrows the abort reason instead. Redirects are refused
+ * (`redirect: "error"`); a redirect therefore surfaces as a fetch failure -> "stream_cut".
+ * `onFinish` is called with every non-null string `choices[0].finish_reason`
+ * (e.g. "stop", or "length" when the answer hit max_tokens and is truncated). `timeoutMs` bounds the wait
  * for the first body byte and every later gap between chunks (consumer time is not counted).
  * Uses the global `fetch` (tests stub it with vi.spyOn(globalThis, "fetch")).
  */
@@ -69,6 +72,7 @@ export async function* streamChat(
   cfg: LlmConfig,
   messages: ChatMessage[],
   signal?: AbortSignal,
+  onFinish?: (reason: string) => void,
 ): AsyncGenerator<string, void, undefined> {
   signal?.throwIfAborted();
 
@@ -116,6 +120,7 @@ export async function* streamChat(
           },
           body: JSON.stringify({ model: cfg.model, messages, stream: true, max_tokens: MAX_TOKENS }),
           signal: ctrl.signal,
+          redirect: "error",
         }),
         aborted,
       ]);
@@ -147,18 +152,24 @@ export async function* streamChat(
       }
       const events = chunk.done ? [...parser.feed(decoder.decode()), ...parser.end()] : parser.feed(decoder.decode(chunk.value, { stream: true }));
       for (const data of events) {
-        if (data === "[DONE]") {
+        if (data.trim() === "[DONE]") {
           return;
         }
         let content: unknown;
+        let finish: unknown;
         try {
-          const frame = JSON.parse(data) as { error?: unknown; choices?: { delta?: { content?: unknown } }[] };
-          if (frame.error !== undefined) throw new Error("error frame");
+          const frame = JSON.parse(data) as {
+            error?: unknown;
+            choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[];
+          };
+          if (frame.error != null) throw new Error("error frame");
           content = frame.choices?.[0]?.delta?.content;
+          finish = frame.choices?.[0]?.finish_reason;
         } catch {
           throw new LlmError("stream_cut");
         }
         if (typeof content === "string" && content !== "") yield content;
+        if (typeof finish === "string") onFinish?.(finish);
       }
       if (chunk.done) throw new LlmError("stream_cut"); // body ended without [DONE]
     }

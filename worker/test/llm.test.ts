@@ -111,6 +111,51 @@ describe("streamChat", () => {
     expect(await collect(streamChat(cfg, msgs))).toEqual(["a"]);
   });
 
+  it("[DONE] with surrounding whitespace still ends the stream", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(sse([delta("a"), "data:  [DONE] \n\n", delta("late")]));
+    expect(await collect(streamChat(cfg, msgs))).toEqual(["a"]);
+  });
+
+  it("a frame with error: null is not an error", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      sse([`data: ${JSON.stringify({ error: null, choices: [{ delta: { content: "ok" } }] })}\n\n`, "data: [DONE]\n\n"]),
+    );
+    expect(await collect(streamChat(cfg, msgs))).toEqual(["ok"]);
+  });
+
+  it("refuses redirects (redirect: 'error'); a redirect failure maps to stream_cut", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("redirect not allowed"));
+    const e = await failure(collect(streamChat(cfg, msgs)));
+    expect((spy.mock.calls[0][1] as RequestInit).redirect).toBe("error");
+    expect(e.code).toBe("stream_cut");
+  });
+
+  it("reports finish_reason to onFinish (length = truncated)", async () => {
+    const reasons: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      sse([
+        delta("a"),
+        `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`,
+        "data: [DONE]\n\n",
+      ]),
+    );
+    expect(await collect(streamChat(cfg, msgs, undefined, (r) => reasons.push(r)))).toEqual(["a"]);
+    expect(reasons).toEqual(["length"]);
+  });
+
+  it("does not call onFinish for null finish_reason", async () => {
+    const reasons: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      sse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "a" }, finish_reason: null }] })}\n\n`,
+        `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+        "data: [DONE]\n\n",
+      ]),
+    );
+    await collect(streamChat(cfg, msgs, undefined, (r) => reasons.push(r)));
+    expect(reasons).toEqual(["stop"]);
+  });
+
   it("503 -> LlmError http_503", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("upstream says " + KEY, { status: 503 }));
     const e = await failure(collect(streamChat(cfg, msgs)));

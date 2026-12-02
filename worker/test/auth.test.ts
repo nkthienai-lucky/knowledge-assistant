@@ -48,13 +48,14 @@ describe("staging token", () => {
     expect(await res.json()).toEqual({ error: "not_found" });
   });
 
-  it("a valid token on /api/ask gets 404 until the route exists", async () => {
+  it("a valid token on /api/ask reaches the route (empty object -> 400)", async () => {
     const res = await SELF.fetch(`${base}/api/ask`, {
       method: "POST",
       headers: bearer("test-staging-token"),
       body: "{}",
     });
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_question" });
   });
 
   it("health stays open even with a bad token", async () => {

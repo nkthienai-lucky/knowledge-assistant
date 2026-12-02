@@ -132,9 +132,11 @@ export async function retrieve(env: Env, query: string, opts: RetrieveOptions): 
   })) as { response?: { id: number; score: number }[] };
 
   const passages: Passage[] = [];
+  const used = new Set<number>(); // a context index is used at most once (first entry wins)
   for (const entry of ranked.response ?? []) {
     const row = rows[entry.id];
-    if (!row || typeof entry.score !== "number") continue;
+    if (!row || typeof entry.score !== "number" || used.has(entry.id)) continue;
+    used.add(entry.id);
     passages.push({
       chunkId: row.id,
       docId: row.doc_id,

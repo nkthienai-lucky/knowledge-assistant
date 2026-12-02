@@ -26,7 +26,31 @@ It refuses PDFs without a text layer (scanned) and prints `doc_id`, pages, empty
 
 ## Worker (TypeScript, `worker/`)
 
-The edge request path. Currently a scaffold: `GET /api/health` (open) and a staging bearer token (`STAGING_TOKEN`) required on every other `/api/*` route. Secrets are never in `wrangler.jsonc`; copy `worker/.dev.vars.example` to `worker/.dev.vars` (gitignored) for local dev.
+The edge request path: `GET /api/health` (open), `POST /api/ask` (streaming RAG answer) and `GET /api/diag/llm` (staging only). A staging bearer token (`STAGING_TOKEN`) is required on every `/api/*` route except health (401 before 404). Secrets are never in `wrangler.jsonc`; copy `worker/.dev.vars.example` to `worker/.dev.vars` (gitignored) for local dev.
+
+### `POST /api/ask`
+
+Request: `{"question": string, "mode"?: "v2a" | "v2b"}` (JSON, body at most 8192 bytes, question 1-1000 characters after trimming, `mode` defaults to `RETRIEVAL_MODE`). Anything else gets `400 {"error":"invalid_question"}`.
+
+Response: `200 text/event-stream; charset=utf-8`, `Cache-Control: no-cache`. Each event is `event: <name>\ndata: <json>\n\n`, in this order:
+
+| event | data | notes |
+|---|---|---|
+| `sources` | `[{"n","chunkId","docId","pageStart","pageEnd","excerpt"}]` | once; `n` is the `[n]` the model cites; `excerpt` at most 300 UTF-16 units |
+| `token` | `{"t": string}` | zero or more model text pieces |
+| `ping` | `{}` | after every 15 s without another event (keeps proxies open) |
+| `done` | `{"abstained", "cited": number[], "answer", "truncated"?: true}` | last event on success |
+| `error` | `{"code": string}` | last event on failure; then the stream closes |
+
+- `done` is authoritative. Tokens are streamed before the citations are checked, so a UI must replace the streamed text with `done.answer`: when `abstained` is true, `answer` is the fixed abstain sentence (`ABSTAIN` in `src/prompt.ts`) even if other tokens were shown; `cited` is `[]` then.
+- No passages, or a best rerank score below `ABSTAIN_MIN_SCORE`: the LLM is not called; the stream is `sources: []` then `done` with `abstained: true`.
+- `truncated: true` means the model stopped at `max_tokens` (`finish_reason: "length"`).
+- Error codes: `llm_not_configured` (an `LLM_*` secret is missing; which one is never said), `retrieval_failed` (Workers AI, Vectorize or D1 failed), `timeout` (no LLM byte for 30 s), `http_<status>` (LLM HTTP error), `stream_cut` (LLM stream broke, malformed, error frame, transport failure or redirect), `internal` (anything else, including a non-numeric `ABSTAIN_MIN_SCORE`). Events and logs carry only the code.
+- If the client disconnects, the LLM request is aborted and the ping timer cleared.
+
+### `GET /api/diag/llm`
+
+Staging only (`ENVIRONMENT=staging`, else 404). Sends one non-streaming chat completion with a single `get_time` tool and returns `{"reachable", "toolCallOk", "latencyMs", "error"?}`. `toolCallOk` is true only if `choices[0].message.tool_calls[0].function.name` is `get_time`. `error` codes: `llm_not_configured`, `timeout` (30 s), `unreachable`, `http_<status>` (then `reachable` is true), `invalid_response`. The provider's body is never returned.
 
 ```bash
 cd worker

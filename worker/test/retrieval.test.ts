@@ -229,4 +229,21 @@ describe("retrieve", () => {
     expect(out.map((p) => p.chunkId)).toEqual(["a1"]);
     expect(out[0].score).toBe(0.3);
   });
+
+  it("uses each rerank index at most once (duplicate ids are ignored)", async () => {
+    await seed([
+      { id: "a1", ns: "a", text: "one" },
+      { id: "a2", ns: "a", text: "two" },
+    ]);
+    const rec = makeEnv({ vectors: { a: [{ id: "a1", score: 0.9 }, { id: "a2", score: 0.8 }] } });
+    (rec.env.AI as unknown as { run: unknown }).run = async (model: string) =>
+      model.includes("embedding")
+        ? { data: [[1, 0, 0]] }
+        : { response: [{ id: 0, score: 0.9 }, { id: 0, score: 0.8 }, { id: 1, score: 0.5 }, { id: 0, score: 0.1 }] };
+    const out = await retrieve(rec.env, "q", { namespaces: ["a"], mode: "v2a" });
+    expect(out.map((p) => [p.chunkId, p.score])).toEqual([
+      ["a1", 0.9],
+      ["a2", 0.5],
+    ]);
+  });
 });
