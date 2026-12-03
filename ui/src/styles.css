@@ -388,6 +388,9 @@ body {
 .sources-header {
   display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;
 }
+@media (min-width: 981px) {
+  .sources-panel:not(.open) { display: none; }
+}
 .sources-header h2 { margin: 0; font-size: 0.9rem; font-weight: 700; color: var(--text); }
 
 .source-card {

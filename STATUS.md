@@ -4,8 +4,8 @@ Date: 2026-12-03 (see `git log -1` for latest commit)
 
 ## State: Production live on Cloudflare Workers Free (M1–M4 implemented and verified)
 
-- **Production URL:** https://knowledge-assistant.khackho01125.workers.dev (Version ID `aa64abe3-39ff-44c4-8f57-d1dc2fedc75f`, `placement: gcp:asia-southeast1`, cron `0 */6 * * *`)
-- **Staging URL:** https://knowledge-assistant-staging.khackho01125.workers.dev (Version ID `d9a36d62-1596-4529-bfa4-1b773582e7c0`)
+- **Production URL:** https://knowledge-assistant.khackho01125.workers.dev (Version ID `d6b01dbd-5d8a-46f2-826b-c360a2a9cf5e`, `placement: gcp:asia-southeast1`, cron `0 */6 * * *`)
+- **Staging URL:** https://knowledge-assistant-staging.khackho01125.workers.dev (Version ID `a1d470be-74bd-4410-bfaf-b647f08c22f8`)
 - **Cloudflare resources (production):**
   - D1 `ka-prod-db` (`269a5855-377c-4e20-b859-1913cd39deb1`, APAC), migrations `0001`–`0004` applied.
   - Vectorize `ka-prod-vec` (1024 dims, cosine), `108` vectors loaded from the two CC BY 4.0 Vietnamese PDFs (`corpus/README.md`, namespace `public`, `open_license: true`).
@@ -18,7 +18,7 @@ Date: 2026-12-03 (see `git log -1` for latest commit)
 
 - Worker bundle (`wrangler deploy --env production`): `86.63 KiB` raw / `22.12 KiB` gzip (Workers Free limit: 3 MiB), startup `1 ms`.
 - Client PDF parser (`ui/src/wasm/ka_wasm_bg.wasm`, after `wasm-opt -Oz`): `1.9 MB` raw / `793,051` bytes (`774.5 KiB`) gzip; Vite bundle `dist/assets/ka_wasm_bg-*.wasm`: `1,888.29 kB` (`811.26 kB` gzip).
-- UI JS (`dist/assets/index-*.js`): `250.55 kB` (`78.71 kB` gzip); CSS `15.02 kB` (`3.73 kB` gzip); HTML `0.70 kB`.
+- UI JS (`dist/assets/index-*.js`): `250.61 kB` (`78.72 kB` gzip); CSS `15.09 kB` (`3.75 kB` gzip); HTML `0.70 kB`.
 
 ## Evaluation Results (M2a Dev & M4 Held-Out)
 
@@ -45,7 +45,7 @@ Decision: `RERANK=off` locked for production and staging (`Cited Page Hit` 16/18
   - Mixed production `wrangler tail` (13 events): `cpuTime` min `1`, **median `5 ms`**, p90 `18`, max `31 ms`, outcomes all `ok`. Note: isolated multi-step `/api/chat` agent turns took `15–31 ms` CPU.
   - Staging `/api/ask` (`scripts/measure-cpu.sh ... 30` on `d9a36d62` / `2c3c993f`): 30/30 HTTP 200, 30 tail events, `cpuTime` min `6`, **median `13 ms`**, p90 `22`, max `27 ms`, outcomes `{"ok": 30}` (above the 10 ms Free median target; 0 `exceededCpu` kills).
   - Concurrent load (`scripts/load-test.mjs ... 20 10` on staging): 24/24 (prior run) and 20/20 HTTP `200`, 20 `done`, 0 errors, wall `9,024 ms`, `p50 3,094 ms`, `p95 6,948 ms`, `max 6,948 ms`.
-  - Editorial UI/UX redesign (`aa64abe3`): loaded `Be Vietnam Pro` typography, moved privacy notice into a compact sidebar footer card, replaced boxed chat bubbles with borderless editorial turns + block Markdown (`h4`/`ul`/`ol`/`li`/`strong`) + contextual collapsible citations rail (`has-sources`), added 3 welcome prompt cards and a unified floating `<textarea>` composer, and added slide-over left/right drawers on `<= 980px` with single-line mobile header (`+ Mới`). Verified live via Chromium (`1440×900` & `390×844`, `0` console errors, `0` horizontal overflow).
+  - Editorial UI/UX redesign & 7-step live walkthrough (`d6b01dbd`): loaded `Be Vietnam Pro` typography, moved privacy notice into a compact sidebar footer card, replaced boxed chat bubbles with borderless editorial turns + block Markdown (`h4`/`ul`/`ol`/`li`/`strong`) + contextual collapsible citations rail (`has-sources`), added 3 welcome prompt cards and unified floating `<textarea>` composer, added mobile slide-over drawers + single-line `+ Mới` header on `<= 980px`, and fixed `SourcesPanel` close-button CSS grid wrapping on Desktop. Verified live across all 7 end-user steps (`Q1 8.26s`, `Q2 9.90s`, out-of-scope `0.90s`, scanned PDF blocked `0.84s`, private PDF upload `1.87s` + scoped Q&A `6.89s`, invoice OCR `33.02s` + VAT chain `7.26s`, Mobile calc `3.41s`, `0` console errors, `0` horizontal overflow).
 
 ## Verified Test Suites
 

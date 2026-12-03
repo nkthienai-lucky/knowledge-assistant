@@ -104,6 +104,11 @@ describe("Knowledge Assistant UI", () => {
       expect(screen.getAllByText("Phong trào Bình dân học vụ số").length).toBeGreaterThanOrEqual(2);
     });
 
+    fireEvent.click(screen.getByLabelText("Đóng nguồn trích dẫn"));
+    expect(screen.queryByText("Nguồn trích dẫn (1)")).toBeNull();
+    fireEvent.click(screen.getByText("[1]"));
+    expect(screen.getByText("Nguồn trích dẫn (1)")).toBeTruthy();
+
     fireEvent.click(screen.getByText("Không đúng"));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(

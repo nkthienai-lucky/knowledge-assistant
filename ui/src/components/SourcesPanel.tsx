@@ -28,7 +28,8 @@ export function SourcesPanel({
   open = false,
   onClose,
 }: Props) {
-  if (!open && sources.length === 0) return null;
+  const isMobile = typeof window !== "undefined" && window.innerWidth <= 980;
+  if (!open && (!isMobile || sources.length === 0)) return null;
 
   return (
     <aside
