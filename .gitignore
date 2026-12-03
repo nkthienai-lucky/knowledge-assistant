@@ -1,3 +1,11 @@
 .superpowers/
 .claude/
 docs/superpowers/
+target/
+node_modules/
+.env*
+!.env.example
+.dev.vars
+*.pdf
+worker/dist/
+.wrangler/

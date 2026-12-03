@@ -1,0 +1,183 @@
+import type { ChatMessage } from "./prompt";
+
+export type LlmConfig = { baseUrl: string; apiKey: string; model: string; timeoutMs: number };
+
+export type LlmErrorCode = "timeout" | `http_${number}` | "stream_cut";
+
+/** The message is built from the code only: never the API key, URL or response body. */
+export class LlmError extends Error {
+  readonly code: LlmErrorCode;
+  constructor(code: LlmErrorCode) {
+    super(`LLM request failed: ${code}`);
+    this.name = "LlmError";
+    this.code = code;
+  }
+}
+
+const MAX_TOKENS = 1024;
+
+/** Incremental SSE parser: feed text, get the `data` payload of each completed event. */
+class SseParser {
+  private pending = ""; // unprocessed tail: a partial line, plus a held CR that may be half of CRLF
+  private data: string[] = [];
+
+  feed(text: string): string[] {
+    this.pending += text;
+    const hold = this.pending.endsWith("\r") ? "\r" : "";
+    const body = this.pending.slice(0, this.pending.length - hold.length).replace(/\r\n?/g, "\n");
+    const cut = body.lastIndexOf("\n") + 1;
+    this.pending = body.slice(cut) + hold;
+    const out: string[] = [];
+    for (const line of body.slice(0, cut).split("\n").slice(0, -1)) this.line(line, out);
+    return out;
+  }
+
+  /** End of stream: process the last partial line and dispatch an unterminated event (lenient). */
+  end(): string[] {
+    const out: string[] = [];
+    const rest = this.pending.replace(/\r\n?/g, "\n");
+    this.pending = "";
+    for (const line of rest === "" ? [] : rest.split("\n")) this.line(line, out);
+    this.line("", out);
+    return out;
+  }
+
+  private line(line: string, out: string[]): void {
+    if (line === "") {
+      if (this.data.length > 0) out.push(this.data.join("\n"));
+      this.data = [];
+      return;
+    }
+    if (line.startsWith(":")) return; // comment / keepalive
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    if (field !== "data") return; // event / id / retry are not used
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    this.data.push(value);
+  }
+}
+
+/**
+ * POST {baseUrl}/chat/completions with stream:true and yield each non-empty
+ * choices[0].delta.content. Throws LlmError("http_<status>" | "timeout" | "stream_cut");
+ * a caller abort (`signal`) rethrows the abort reason instead. Redirects are refused
+ * (`redirect: "error"`); a redirect therefore surfaces as a fetch failure -> "stream_cut".
+ * `onFinish` is called with every non-null string `choices[0].finish_reason`
+ * (e.g. "stop", or "length" when the answer hit max_tokens and is truncated). `timeoutMs` bounds the wait
+ * for the first body byte and every later gap between chunks (consumer time is not counted).
+ * Uses the global `fetch` (tests stub it with vi.spyOn(globalThis, "fetch")).
+ */
+export async function* streamChat(
+  cfg: LlmConfig,
+  messages: ChatMessage[],
+  signal?: AbortSignal,
+  onFinish?: (reason: string) => void,
+): AsyncGenerator<string, void, undefined> {
+  signal?.throwIfAborted();
+
+  const ctrl = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const disarm = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+  const arm = () => {
+    disarm();
+    timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, cfg.timeoutMs);
+  };
+  const onCallerAbort = () => ctrl.abort();
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+  // Settles (rejects) as soon as ctrl aborts, so a stalled fetch or read cannot outlive the timer.
+  const aborted = new Promise<never>((_, reject) => {
+    ctrl.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  });
+  aborted.catch(() => {});
+
+  const fail = (): never => {
+    if (timedOut) throw new LlmError("timeout");
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    throw new LlmError("stream_cut");
+  };
+
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    arm(); // covers connect + headers + first body chunk
+    let res: Response;
+    try {
+      res = await Promise.race([
+        globalThis.fetch(`${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${cfg.apiKey}`,
+            "content-type": "application/json",
+            accept: "text/event-stream",
+          },
+          body: JSON.stringify({ model: cfg.model, messages, stream: true, max_tokens: MAX_TOKENS }),
+          signal: ctrl.signal,
+          redirect: "error",
+        }),
+        aborted,
+      ]);
+    } catch {
+      return fail(); // never surface the underlying error text
+    }
+    if (!res.ok) {
+      disarm();
+      void res.body?.cancel().catch(() => {});
+      throw new LlmError(`http_${res.status}`);
+    }
+    if (!res.body) throw new LlmError("stream_cut");
+
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const parser = new SseParser();
+    let first = true;
+
+    for (;;) {
+      if (!first) arm(); // first read keeps the timer started before fetch
+      first = false;
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await Promise.race([reader.read(), aborted]);
+      } catch {
+        return fail();
+      } finally {
+        disarm();
+      }
+      const events = chunk.done ? [...parser.feed(decoder.decode()), ...parser.end()] : parser.feed(decoder.decode(chunk.value, { stream: true }));
+      for (const data of events) {
+        if (data.trim() === "[DONE]") {
+          return;
+        }
+        let content: unknown;
+        let finish: unknown;
+        try {
+          const frame = JSON.parse(data) as {
+            error?: unknown;
+            choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[];
+          };
+          if (frame.error != null) throw new Error("error frame");
+          content = frame.choices?.[0]?.delta?.content;
+          finish = frame.choices?.[0]?.finish_reason;
+        } catch {
+          throw new LlmError("stream_cut");
+        }
+        if (typeof content === "string" && content !== "") yield content;
+        if (typeof finish === "string") onFinish?.(finish);
+      }
+      if (chunk.done) throw new LlmError("stream_cut"); // body ended without [DONE]
+    }
+  } finally {
+    disarm();
+    signal?.removeEventListener("abort", onCallerAbort);
+    // Close the connection on every exit path (error, early break, or after [DONE]).
+    ctrl.abort();
+    void reader?.cancel().catch(() => {});
+  }
+}

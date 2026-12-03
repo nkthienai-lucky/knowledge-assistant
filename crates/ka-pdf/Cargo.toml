@@ -1,0 +1,12 @@
+[package]
+name = "ka-pdf"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ka-chunk = { path = "../ka-chunk" }
+lopdf = "0.38"
+pdf-extract = "0.10"
+thiserror = "2"
+unicode-normalization = "0.1"
+regex = "1"
