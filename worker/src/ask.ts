@@ -1,8 +1,8 @@
 import { validateCitations } from "./citations";
 import type { Env } from "./env";
 import { json } from "./http";
-import { LlmError, streamChat } from "./llm";
-import { llmConfig } from "./llm-config";
+import { LlmError } from "./llm";
+import { llmChain, streamChain } from "./llm-chain";
 import { ABSTAIN, buildMessages } from "./prompt";
 import { checkQuota } from "./quota";
 import { retrieve, type Passage } from "./retrieval";
@@ -11,11 +11,11 @@ import { sseResponse, type SseSink } from "./sse";
 export const MAX_BODY_BYTES = 8192;
 export const MAX_QUESTION_CHARS = 1000;
 export const EXCERPT_CHARS = 300;
-/** M1 serves a single corpus namespace. */
-export const NAMESPACES = ["corpus"];
+/** Vectorize namespaces a question may search: "corpus" (evaluation book), "public" (open licence). */
+export const CORPORA = ["corpus", "public"];
 
 type Mode = "v2a" | "v2b";
-type AskRequest = { question: string; mode: Mode };
+type AskRequest = { question: string; mode: Mode; corpus: string };
 
 export type Source = { n: number; chunkId: string; docId: string; pageStart: number; pageEnd: number; excerpt: string };
 export type Done = { abstained: boolean; cited: number[]; answer: string; truncated?: true };
@@ -47,7 +47,7 @@ async function readCapped(req: Request, max: number): Promise<Uint8Array | null>
   return out;
 }
 
-/** Validates the body in the order: size, JSON, question, mode. Returns a 400 Response on failure. */
+/** Validates the body in the order: size, JSON, question, mode, corpus. Returns a 400 Response on failure. */
 async function parseBody(req: Request, env: Env): Promise<AskRequest | Response> {
   const declared = req.headers.get("content-length");
   if (declared !== null && !(Number(declared) <= MAX_BODY_BYTES)) return invalid();
@@ -61,7 +61,7 @@ async function parseBody(req: Request, env: Env): Promise<AskRequest | Response>
     return invalid();
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return invalid();
-  const { question, mode } = body as { question?: unknown; mode?: unknown };
+  const { question, mode, corpus } = body as { question?: unknown; mode?: unknown; corpus?: unknown };
 
   if (typeof question !== "string") return invalid();
   const q = question.trim();
@@ -69,7 +69,12 @@ async function parseBody(req: Request, env: Env): Promise<AskRequest | Response>
   if (chars === 0 || chars > MAX_QUESTION_CHARS) return invalid();
 
   if (mode !== undefined && mode !== "v2a" && mode !== "v2b") return invalid();
-  return { question: q, mode: (mode as Mode | undefined) ?? env.RETRIEVAL_MODE };
+  if (corpus !== undefined && !CORPORA.includes(corpus as string)) return invalid();
+  return {
+    question: q,
+    mode: (mode as Mode | undefined) ?? env.RETRIEVAL_MODE,
+    corpus: (corpus as string | undefined) ?? (env.DEFAULT_CORPUS || "corpus"),
+  };
 }
 
 /** First EXCERPT_CHARS UTF-16 units, without leaving half of a surrogate pair at the end. */
@@ -102,21 +107,22 @@ function fail(sink: SseSink, code: string): void {
   sink.send("error", { code });
 }
 
-async function answer(env: Env, { question, mode }: AskRequest, sink: SseSink): Promise<void> {
+async function answer(env: Env, { question, mode, corpus }: AskRequest, sink: SseSink): Promise<void> {
   const phases: Record<string, number> = {};
   let outcome = "error";
   let passageCount = 0;
+  let model: string | undefined;
   const requestStarted = performance.now();
   try {
-    const cfg = llmConfig(env);
-    if (!cfg) return fail(sink, "llm_not_configured");
+    const chain = llmChain(env, corpus);
+    if (chain.length === 0) return fail(sink, "llm_not_configured");
     const threshold = minScore(env);
     if (!Number.isFinite(threshold)) return fail(sink, "internal"); // misconfigured var: fail closed
 
     let passages: Passage[];
     const retrieveStarted = performance.now();
     try {
-      passages = await retrieve(env, question, { namespaces: NAMESPACES, mode, rerank: env.RERANK !== "off" });
+      passages = await retrieve(env, question, { namespaces: [corpus], mode, rerank: env.RERANK !== "off" });
       phases.retrieveMs = Math.round(performance.now() - retrieveStarted);
     } catch {
       phases.retrieveMs = Math.round(performance.now() - retrieveStarted);
@@ -141,7 +147,10 @@ async function answer(env: Env, { question, mode }: AskRequest, sink: SseSink): 
       const onFinish = (reason: string) => {
         if (reason === "length") truncated = true;
       };
-      for await (const t of streamChat(cfg, buildMessages(question, passages), sink.signal, onFinish)) {
+      const onProvider = (m: string) => {
+        model = m;
+      };
+      for await (const t of streamChain(chain, buildMessages(question, passages), sink.signal, onFinish, onProvider)) {
         text += t;
         sink.send("token", { t });
       }
@@ -164,6 +173,8 @@ async function answer(env: Env, { question, mode }: AskRequest, sink: SseSink): 
       console.info(JSON.stringify({
         route: "/api/ask",
         mode,
+        corpus,
+        model,
         phases,
         totalMs: Math.round(performance.now() - requestStarted),
         passageCount,

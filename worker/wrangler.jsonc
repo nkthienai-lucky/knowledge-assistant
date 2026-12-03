@@ -35,6 +35,9 @@
   "env": {
     "staging": {
       "observability": { "enabled": true },
+      // Run next to Singapore. Google refuses Gemini calls from some locations: every call
+      // from the Hong Kong colo failed with HTTP 400 while Singapore calls succeeded.
+      "placement": { "region": "gcp:asia-southeast1" },
       "ai": { "binding": "AI" },
       "vectorize": [{ "binding": "VEC", "index_name": "ka-staging-vec" }],
       "d1_databases": [

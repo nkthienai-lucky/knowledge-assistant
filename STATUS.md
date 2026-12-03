@@ -44,17 +44,26 @@ Earlier attempt: A/B repeat of the dev smoke (reranker on vs off, 3 runs each) w
 
 Owner confirmation (2026-12-03): the Cloudflare account is on the Free plan (stated by the owner; not checkable with the wrangler token).
 
+Gemini Flash-Lite integration (2026-12-03, staging version de647b2f):
+
+- `/api/ask` takes `corpus`: `"corpus"` (evaluation book, default unless `DEFAULT_CORPUS`) or `"public"`. For corpora listed in `GEMINI_CORPORA` (default `public`) and when the `GEMINI_API_KEY` secret is set, the order is `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, then the `LLM_*` provider; a provider failing before its first token is skipped (Gemini timeout 10 s). The book corpus never reaches Gemini (tested).
+- Public corpus loaded into Vectorize namespace `public` and D1: the two CC BY 4.0 PDFs in `corpus/README.md` (SHA-256 and Zenodo MD5 checked), 18 + 90 chunks; index now 361 vectors.
+- The `GEMINI_API_KEY` set on staging is the one the owner pasted in chat: **rotate it** and run `npx wrangler secret put GEMINI_API_KEY --env staging`.
+- First live run (no placement): 8 of 24 public questions fell back to the old provider, all of them executed in the HKG data centre with `http_400` from both Gemini models; every SIN execution succeeded. Google does not serve calls from that location.
+- With `placement.region = gcp:asia-southeast1`: 24 public + 2 book questions, no fallback, ingress colo HKG for 16 of 25 logged yet Gemini answered all logged public ones; 25 HTTP 200 and one curl `000` at 15 s (cause unknown). A further 30 public questions: 30/30 HTTP 200 with `done`. Public wall time median 2.4 s, p90 3.4 s, max 15.4 s (the `000`); before placement median 3.0, p90 11.2. Gemini records (n=23): `llmStreamMs` median 1.18 s max 1.58 s, `retrieveMs` median 0.76 s, `cpuTime` median 11 ms max 23 ms (above the 10 ms target; small sample).
+- Not done: eval of answer quality with Gemini; a user-facing notice that public-corpus questions are sent to Google (required before a public UI, since the Free-tier terms allow use and human review); behaviour at the 15 requests/minute limit was not re-tested through the Worker.
+
 Google quota and Decisions API (2026-12-03; quota figures pasted by the owner from AI Studio, free tier, RPM / TPM / RPD): `gemini-3.5-flash-lite` 15 / 250K / 500; `gemini-3.1-flash-lite` 15 / 250K / 500; `gemini-3.8-flash` 5 / 250K / 20; `gemma-4-26b` 30 / 16K / 14.4K; `gemini-decision-1` (Decisions API) 200 / 50K / 10K.
 
 - `gemini-decision-1` (`POST v1beta/decisions`, header `x-goog-api-key`) does not generate text; it returns probabilities for yes/no, choice and score questions. Probe from the local machine, synthetic passages, 10 questions (6 answerable, English and Vietnamese; 4 out of scope), one call scoring 5 passages plus "answerable": latency median 0.64 s, max 0.71 s; correct passage ranked first 6/6; answerable score at least 0.93 in scope and at most 0.03 out of scope; about 1,950 input tokens per call. The passages were on clearly different topics, so this is far easier than the real corpus. At 50K TPM that is about 25 such calls a minute (about 3-6 if 20 full chunks were scored).
-- Not integrated. Candidate uses: M2 eval judge (offline), abstain gate, rerank of the 5 final passages. A gate or rerank in the request path adds a subrequest (CPU) and about 0.6 s.
+- Decisions API not integrated. Candidate uses: M2 eval judge (offline), abstain gate, rerank of the 5 final passages. A gate or rerank in the request path adds a subrequest (CPU) and about 0.6 s.
 
 LLM provider comparison, Google Gemini API (2026-12-03, called from the local WSL machine, not from the Worker; synthetic 9,235-character context, no corpus text; streaming; key not stored anywhere in the repo):
 
 - `gemini-3.5-flash-lite`: first run 6/6 ok, time to first token median 0.69 s (max 1.05), total median 0.93 s (max 1.32), citations 4/4, abstain 2/2; 8 more sequential calls 8/8, total median 1.09 s, max 6.34 s; one tool call returned `get_time`. 20 parallel calls: 14 ok, 6 `429` (Free tier limit 15 requests per minute, quoted in the error).
 - `gemini-3.1-flash-lite`: 6/6, total median 1.57 s, max 9.18 s. `gemma-4-26b-a4b-it`: 4 ok, 2 `503`, total median 8.1 s. `gemini-3.8-flash`: every call `503` high demand.
 - For comparison, the current provider measured in staging logs: `llmStreamMs` median 1.85 s, p90 2.87 s (different vantage point, prompts and answer lengths, so not like for like).
-- Not switched: staging still uses the current provider. Free-tier requests per day: 500 for the two Flash-Lite models (owner paste above). The Gemini API terms say unpaid-service input and output may be used to improve Google products and be read by human reviewers, so the copyrighted staging corpus should not be sent on the free tier.
+- Since integrated for the public corpus (see above). Free-tier requests per day: 500 for the two Flash-Lite models (owner paste above). The Gemini API terms say unpaid-service input and output may be used to improve Google products and be read by human reviewers, so the copyrighted staging corpus should not be sent on the free tier.
 
 Quotas and CPU after adding them (2026-12-03, staging, `RERANK=off`, quota limits 120/min and 2000/day per IP, 800/day total):
 

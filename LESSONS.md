@@ -239,3 +239,12 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - `gemini-3.5-flash-lite` answered a RAG-sized synthetic prompt in about 1 s total from the local machine, but the Free tier stops at 15 requests per minute and its terms allow using unpaid input for product improvement and human review.
 - Next time: benchmark a candidate from the Worker itself before switching, keep the old provider as fallback on 429/503, send only openly licensed text to free tiers, and never overwrite a Worker secret whose old value is not saved somewhere.
+
+## 2026-12-03 FAILURE: Gemini returned HTTP 400 for every call executed in Hong Kong
+
+- What happened: a third of public-corpus questions fell back; tail logs showed all of them ran in the HKG colo, none in SIN. Setting `placement.region` to `gcp:asia-southeast1` removed all fallbacks.
+- Next time: when an external API fails intermittently from a Worker, group failures by `request.cf.colo` first; keep a fallback provider, since placement is a hint.
+
+## 2026-12-03 SUCCESS: provider chain with a per-corpus guard
+
+- Gemini answers openly licensed text in about 1.2 s of streaming; the copyrighted evaluation corpus is blocked from it in code, and the old provider remains the last fallback without its secrets being overwritten.
