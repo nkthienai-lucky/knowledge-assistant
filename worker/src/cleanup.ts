@@ -44,9 +44,15 @@ export async function runCleanup(env: Env, now = new Date()): Promise<CleanupRep
 
   const usageCutoff = new Date(now.getTime() - USAGE_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
   const sessionCutoff = new Date(now.getTime() - SESSION_KEEP_MS).toISOString();
+  const traceCutoff = new Date(now.getTime() - 7 * 86_400_000).toISOString();
   const [uRes, sRes] = await env.DB.batch([
     env.DB.prepare("DELETE FROM usage WHERE day < ?1").bind(usageCutoff),
     env.DB.prepare("DELETE FROM sessions WHERE last_seen_at < ?1").bind(sessionCutoff),
+    env.DB.prepare(
+      "DELETE FROM chat_messages WHERE conversation_id IN (SELECT id FROM conversations WHERE updated_at < ?1)",
+    ).bind(sessionCutoff),
+    env.DB.prepare("DELETE FROM conversations WHERE updated_at < ?1").bind(sessionCutoff),
+    env.DB.prepare("DELETE FROM traces WHERE created_at < ?1").bind(traceCutoff),
   ]);
 
   return {

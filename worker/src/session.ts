@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import { json } from "./http";
+import { verifyTurnstile } from "./turnstile";
 
 export const COOKIE_NAME = "ka_sid";
 const SESSION_TTL_SECONDS = 86_400;
@@ -86,6 +87,12 @@ export async function handleCreateSession(req: Request, env: Env): Promise<Respo
   if (!secret) return json({ error: "session_not_configured" }, 503);
 
   const existing = await readSessionId(req, env);
+  if (!existing && env.TURNSTILE_SECRET_KEY?.trim()) {
+    const body = (await req.json().catch(() => ({}))) as { turnstileToken?: unknown };
+    const token = typeof body?.turnstileToken === "string" ? body.turnstileToken : undefined;
+    const check = await verifyTurnstile(req, token, env);
+    if (!check.ok) return json({ error: check.code }, 403);
+  }
   const sid = existing ?? crypto.randomUUID();
   const now = new Date().toISOString();
 

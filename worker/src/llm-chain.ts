@@ -1,7 +1,6 @@
 import type { Env } from "./env";
-import { LlmError, streamChat, type LlmConfig } from "./llm";
+import { chatWithTools, LlmError, streamChat, type AgentMessage, type LlmConfig, type ToolCompletionResult, type ToolDefinition } from "./llm";
 import { llmConfig } from "./llm-config";
-import type { ChatMessage } from "./prompt";
 
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
 const DEFAULT_GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.1-flash-lite";
@@ -49,7 +48,7 @@ export function llmChain(
  */
 export async function* streamChain(
   chain: LlmConfig[],
-  messages: ChatMessage[],
+  messages: readonly AgentMessage[],
   signal?: AbortSignal,
   onFinish?: (reason: string) => void,
   onProvider?: (model: string) => void,
@@ -68,4 +67,23 @@ export async function* streamChain(
       console.warn(JSON.stringify({ route: "/api/ask", fallbackFrom: chain[i].model, code: e.code }));
     }
   }
+}
+
+export async function chatWithToolsChain(
+  chain: LlmConfig[],
+  messages: readonly AgentMessage[],
+  tools: readonly ToolDefinition[],
+  signal?: AbortSignal,
+  onProvider?: (model: string) => void,
+): Promise<ToolCompletionResult> {
+  for (let i = 0; i < chain.length; i += 1) {
+    onProvider?.(chain[i].model);
+    try {
+      return await chatWithTools(chain[i], messages, tools, signal);
+    } catch (e) {
+      if (signal?.aborted || !(e instanceof LlmError) || i === chain.length - 1) throw e;
+      console.warn(JSON.stringify({ route: "/api/chat", fallbackFrom: chain[i].model, code: e.code }));
+    }
+  }
+  throw new LlmError("stream_cut");
 }

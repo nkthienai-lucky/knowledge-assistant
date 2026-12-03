@@ -1,14 +1,16 @@
 import { handleAsk } from "./ask";
 import { requireStagingToken } from "./auth";
+import { handleChat } from "./chat";
 import { runCleanup } from "./cleanup";
 import { handleDiagLlm } from "./diag";
 import { handleDeleteDoc, handleListDocs, handleUploadDocs } from "./docs";
 import type { Env } from "./env";
 import { json } from "./http";
 import { handleCreateSession, readSessionId, requireSession } from "./session";
+import { handleInvoiceAnalyze } from "./tools/invoice";
 
 export default {
-  async fetch(req: Request, env: Env, _ctx?: ExecutionContext): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(req.url);
 
     if (pathname === "/api/health" && req.method === "GET") {
@@ -51,6 +53,18 @@ export default {
           if (s instanceof Response) return s;
         }
         return handleAsk(req, env);
+      }
+
+      if (pathname === "/api/chat" && req.method === "POST") {
+        const s = await requireSession(req, env);
+        if (s instanceof Response) return s;
+        return handleChat(req, env, s.sessionId, ctx);
+      }
+
+      if (pathname === "/api/invoice" && req.method === "POST") {
+        const s = await requireSession(req, env);
+        if (s instanceof Response) return s;
+        return handleInvoiceAnalyze(req, env);
       }
 
       if (pathname === "/api/diag/llm" && req.method === "GET") {

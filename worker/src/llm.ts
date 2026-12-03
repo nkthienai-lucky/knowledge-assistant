@@ -2,6 +2,32 @@ import type { ChatMessage } from "./prompt";
 
 export type LlmConfig = { baseUrl: string; apiKey: string; model: string; timeoutMs: number };
 
+export type ToolDefinition = {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+};
+
+export type ToolCall = {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+};
+
+export type AgentMessage =
+  | ChatMessage
+  | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export type ToolCompletionResult = {
+  content: string;
+  toolCalls: ToolCall[];
+  finishReason: string | null;
+};
+
 export type LlmErrorCode = "timeout" | `http_${number}` | "stream_cut";
 
 /** The message is built from the code only: never the API key, URL or response body. */
@@ -70,7 +96,7 @@ class SseParser {
  */
 export async function* streamChat(
   cfg: LlmConfig,
-  messages: ChatMessage[],
+  messages: readonly AgentMessage[],
   signal?: AbortSignal,
   onFinish?: (reason: string) => void,
 ): AsyncGenerator<string, void, undefined> {
@@ -179,5 +205,101 @@ export async function* streamChat(
     // Close the connection on every exit path (error, early break, or after [DONE]).
     ctrl.abort();
     void reader?.cancel().catch(() => {});
+  }
+}
+
+/**
+ * Non-streaming chat completion with optional OpenAI-compatible `tools`.
+ * Uses the same timeout, redirect: "error", and redacted LlmError guarantees as streamChat.
+ */
+export async function chatWithTools(
+  cfg: LlmConfig,
+  messages: readonly AgentMessage[],
+  tools: readonly ToolDefinition[],
+  signal?: AbortSignal,
+): Promise<ToolCompletionResult> {
+  signal?.throwIfAborted();
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, cfg.timeoutMs);
+  const onCallerAbort = () => ctrl.abort();
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+  try {
+    let res: Response;
+    try {
+      res = await globalThis.fetch(`${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${cfg.apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: cfg.model,
+          messages,
+          tools: tools.length > 0 ? tools : undefined,
+          tool_choice: tools.length > 0 ? "auto" : undefined,
+          stream: false,
+          max_tokens: MAX_TOKENS,
+        }),
+        signal: ctrl.signal,
+        redirect: "error",
+      });
+    } catch {
+      if (timedOut) throw new LlmError("timeout");
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      throw new LlmError("stream_cut");
+    }
+
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new LlmError(`http_${res.status}`);
+    }
+
+    const body = (await res.json().catch(() => null)) as {
+      error?: unknown;
+      choices?: {
+        message?: {
+          content?: unknown;
+          tool_calls?: { id?: unknown; type?: unknown; function?: { name?: unknown; arguments?: unknown } }[];
+        };
+        finish_reason?: unknown;
+      }[];
+    } | null;
+
+    if (!body || body.error != null || !Array.isArray(body.choices) || body.choices.length === 0) {
+      throw new LlmError("stream_cut");
+    }
+    const choice = body.choices[0];
+    const msg = choice.message;
+    const content = typeof msg?.content === "string" ? msg.content : "";
+    const toolCalls: ToolCall[] = [];
+    if (Array.isArray(msg?.tool_calls)) {
+      for (const tc of msg.tool_calls) {
+        if (
+          typeof tc?.id === "string" &&
+          typeof tc?.function?.name === "string" &&
+          typeof tc?.function?.arguments === "string"
+        ) {
+          toolCalls.push({
+            id: tc.id,
+            type: "function",
+            function: { name: tc.function.name, arguments: tc.function.arguments },
+          });
+        }
+      }
+    }
+    return {
+      content,
+      toolCalls,
+      finishReason: typeof choice.finish_reason === "string" ? choice.finish_reason : null,
+    };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onCallerAbort);
+    ctrl.abort();
   }
 }

@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import { json } from "./http";
+import { verifyTurnstile } from "./turnstile";
 
 export const MAX_UPLOAD_BODY_BYTES = 262_144; // 256 KiB
 export const MAX_CHUNKS_PER_BATCH = 20;
@@ -165,6 +166,14 @@ export async function handleUploadDocs(req: Request, env: Env, sessionId: string
   }
   const payload = parseUploadBody(raw);
   if (!payload) return json({ error: "invalid_upload" }, 400);
+
+  if (env.TURNSTILE_SECRET_KEY?.trim()) {
+    const tsToken = typeof (raw as { turnstileToken?: unknown }).turnstileToken === "string"
+      ? (raw as { turnstileToken: string }).turnstileToken
+      : undefined;
+    const ts = await verifyTurnstile(req, tsToken, env);
+    if (!ts.ok) return json({ error: ts.code }, 403);
+  }
 
   const ns = sessionNamespace(sessionId);
   const docId = scopedDocId(sessionId, payload.docId);
