@@ -219,3 +219,8 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: the wrangler OAuth token cannot read subscriptions or billing (Authentication error), so "0 USD" is supported only by usage analytics (4,309 neurons, 1.5M queried dimensions) and by the documented fact that Free plans stop at their limits.
 - Next time: ask the owner to confirm the plan in the dashboard (Billing / Subscriptions) or create a token with the Billing Read permission; do not state "verified free" before that.
+
+## 2026-12-03 FAILURE: an interrupted A/B script left staging in the experiment configuration
+
+- What happened: the script switched staging with `wrangler deploy --var RERANK:on` and restored the committed config only at its last line; the session ended first, so staging ran `RERANK=on` until it was noticed. Its result files were also lost.
+- Next time: restore with `trap ... EXIT` at the top of any script that changes a deployed setting, write results into a durable directory, and check `wrangler versions view <latest>` after any interrupted experiment.

@@ -40,6 +40,8 @@ Reranker off experiment (2026-12-02, staging version 8c46e525, `RERANK=off` in `
 - With the reranker off, `score` is `1/(rank+1)`, so `ABSTAIN_MIN_SCORE` no longer filters anything meaningful (the top passage always scores 1); abstaining rests on the model returning the abstain sentence and on the citation check. Workers AI neurons per question drop to about 0.02 (embedding only), so Vectorize (about 960 questions/day) is the only binding free limit.
 - Switch back by removing `RERANK` (or any value other than `off`) and redeploying; no re-ingest is needed.
 
+A/B repeat of the dev smoke (reranker on vs off, 3 runs each) was started on 2026-12-02 and interrupted before any result was kept: no data, still to do. The interruption left staging on `RERANK=on` (version c7030b03); on 2026-12-03 the committed configuration was redeployed (version 0a14001e, `RERANK=off`), then checked with `/api/health` 200, `/api/diag/llm` reachable and one `/api/ask` ending in `done` with citations.
+
 Stability and real free-tier usage (2026-12-02, after the final deploy a01ce1e7; `scripts/load-test.mjs <base> <total> <concurrency>`):
 
 - Concurrent load on staging: 48 requests at concurrency 8: 48 HTTP 200, 48 `done`, 0 errors, p50 3.3 s, p95 8.9 s, max 10.2 s. 80 requests at concurrency 20: 80 HTTP 200, 77 `done`, 3 SSE `error` `http_429` (the external LLM provider rate-limiting at 20 parallel calls; reported cleanly to the client, not a Worker failure), p50 3.5 s, p95 8.2 s, max 19.6 s. No request failed with a Workers CPU error (1102) in 128 concurrent requests, which is the only evidence that the 11-13 ms median does not get requests killed; the load was short.
