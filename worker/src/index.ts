@@ -6,7 +6,8 @@ import { handleDiagLlm } from "./diag";
 import { handleDeleteDoc, handleListDocs, handleUploadDocs } from "./docs";
 import type { Env } from "./env";
 import { json } from "./http";
-import { handleCreateSession, readSessionId, requireSession } from "./session";
+import { handleFeedback, handleStats, recordTrace } from "./observability";
+import { handleCreateSession, readSessionId, requireSession, sessionHash } from "./session";
 import { handleInvoiceAnalyze } from "./tools/invoice";
 
 export default {
@@ -58,7 +59,31 @@ export default {
       if (pathname === "/api/chat" && req.method === "POST") {
         const s = await requireSession(req, env);
         if (s instanceof Response) return s;
-        return handleChat(req, env, s.sessionId, ctx);
+        return handleChat(req, env, s.sessionId, ctx, async (info) => {
+          await recordTrace(env, {
+            traceId: info.traceId,
+            sessionHash: await sessionHash(info.sessionId),
+            route: "/api/chat",
+            model: info.model,
+            retrievalMs: info.retrievalMs,
+            llmMs: info.llmMs,
+            totalMs: info.totalMs,
+            toolCount: info.toolCount,
+            outcome: info.outcome,
+            errorCode: info.errorCode,
+            createdAt: new Date().toISOString(),
+          });
+        });
+      }
+
+      if (pathname === "/api/feedback" && req.method === "POST") {
+        const s = await requireSession(req, env);
+        if (s instanceof Response) return s;
+        return handleFeedback(req, env, s.sessionId);
+      }
+
+      if (pathname === "/api/stats" && req.method === "GET") {
+        return handleStats(env);
       }
 
       if (pathname === "/api/invoice" && req.method === "POST") {
