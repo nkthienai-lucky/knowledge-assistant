@@ -3,10 +3,14 @@ name = "ka-pdf"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = ["pdf-extract"]
+pdf-extract = ["dep:pdf-extract"]
+
 [dependencies]
 ka-chunk = { path = "../ka-chunk" }
 lopdf = "0.38"
-pdf-extract = "0.10"
+pdf-extract = { version = "0.10", optional = true }
 thiserror = "2"
 unicode-normalization = "0.1"
 regex = "1"

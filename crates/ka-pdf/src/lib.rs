@@ -79,6 +79,14 @@ fn extract_lopdf(bytes: &[u8]) -> Result<Vec<String>, PdfError> {
         .collect())
 }
 
+#[cfg(feature = "pdf-extract")]
 fn extract_pdf_extract(bytes: &[u8]) -> Result<Vec<String>, PdfError> {
     pdf_extract::extract_text_from_mem_by_pages(bytes).map_err(|e| PdfError::Parse(e.to_string()))
+}
+
+#[cfg(not(feature = "pdf-extract"))]
+fn extract_pdf_extract(_bytes: &[u8]) -> Result<Vec<String>, PdfError> {
+    Err(PdfError::Parse(
+        "pdf-extract feature is disabled in this build".to_string(),
+    ))
 }
