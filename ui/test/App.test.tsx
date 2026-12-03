@@ -54,7 +54,16 @@ describe("Knowledge Assistant UI", () => {
           { event: "tool_result", data: { id: "tc1", name: "search_documents", summary: "1 đoạn" } },
           {
             event: "sources",
-            data: [{ n: 1, chunkId: "pub1:00000", docId: "pub1", pageStart: 4, pageEnd: 5, excerpt: "Đoạn trích mẫu" }],
+            data: [
+              {
+                n: 1,
+                chunkId: "pub1:00000",
+                docId: "pub1",
+                pageStart: 4,
+                pageEnd: 5,
+                excerpt: "Đoạn trích ---- mẫu \uF0A8 sạch",
+              },
+            ],
           },
           { event: "token", data: { t: "**Nội dung** mẫu [1]." } },
           {
@@ -69,8 +78,12 @@ describe("Knowledge Assistant UI", () => {
       return new Response("{}", { status: 200 });
     });
 
-    render(<App />);
-    expect(screen.getByRole("note", { name: "Thông báo quyền riêng tư" }).textContent).toContain("Google Gemini");
+    const { container } = render(<App />);
+    const fullText = container.textContent ?? "";
+    expect(fullText).toContain("Trợ lý Tài liệu");
+    expect(fullText).not.toMatch(/ka-wasm|Cloudflare Workers|Free tier|search_documents|Agent 3 tool/i);
+    expect(screen.queryByText("Giám sát & Số liệu")).toBeNull();
+    expect(screen.getByRole("note", { name: "Thông báo quyền riêng tư" }).textContent).toContain("trực tiếp trên thiết bị");
 
     await waitFor(() => {
       expect(screen.getByText("Phong trào Bình dân học vụ số")).toBeTruthy();
@@ -81,8 +94,9 @@ describe("Knowledge Assistant UI", () => {
     fireEvent.submit(input.closest("form")!);
 
     await waitFor(() => {
-      expect(screen.getByText("Đoạn trích mẫu")).toBeTruthy();
-      expect(screen.getByText(/search_documents: 1 đoạn/)).toBeTruthy();
+      expect(screen.getByText("Đoạn trích mẫu sạch")).toBeTruthy();
+      expect(screen.getByText(/Đã tra cứu tài liệu \(1 đoạn\)/)).toBeTruthy();
+      expect(screen.getByText("Sao chép")).toBeTruthy();
       const bold = screen.getByText("Nội dung");
       expect(bold.tagName).toBe("STRONG");
       expect(screen.getAllByText("Phong trào Bình dân học vụ số").length).toBeGreaterThanOrEqual(2);

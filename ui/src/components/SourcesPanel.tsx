@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import type { SourceCitation } from "../api";
 
 type Props = {
@@ -5,11 +6,20 @@ type Props = {
   activeIndex: number | null;
   onSelect: (n: number) => void;
   docTitles?: Record<string, string>;
+  panelRef?: RefObject<HTMLElement | null>;
 };
 
-export function SourcesPanel({ sources, activeIndex, onSelect, docTitles }: Props) {
+function cleanExcerpt(raw: string): string {
+  return raw
+    .replace(/[\uE000-\uF8FF\uFFFD]/g, "")
+    .replace(/[-_]{4,}/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+export function SourcesPanel({ sources, activeIndex, onSelect, docTitles, panelRef }: Props) {
   return (
-    <aside className="sources-panel" aria-label="Nguồn trích dẫn">
+    <aside ref={panelRef} className="sources-panel" aria-label="Nguồn trích dẫn">
       <h2>Nguồn trích dẫn ({sources.length})</h2>
       {sources.length === 0 ? (
         <p className="muted">
@@ -32,7 +42,7 @@ export function SourcesPanel({ sources, activeIndex, onSelect, docTitles }: Prop
                   </span>
                 </div>
                 {docTitle && <div className="source-doc-title" title={docTitle}>{docTitle}</div>}
-                <p className="source-excerpt">{s.excerpt}</p>
+                <p className="source-excerpt">{cleanExcerpt(s.excerpt)}</p>
               </li>
             );
           })}

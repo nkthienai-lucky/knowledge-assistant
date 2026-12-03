@@ -70,6 +70,22 @@ function renderAssistantContent(
   });
 }
 
+function formatToolLabel(tool: ToolEvent): string {
+  const running = tool.status === "running";
+  if (tool.name === "search_documents") {
+    if (running) return "Đang tra cứu tài liệu...";
+    return tool.summary ? `Đã tra cứu tài liệu (${tool.summary})` : "Đã tra cứu tài liệu";
+  }
+  if (tool.name === "extract_invoice") {
+    return running ? "Đang đọc ảnh hoá đơn..." : "Đã đọc dữ liệu hoá đơn";
+  }
+  if (tool.name === "calculate") {
+    if (running) return "Đang tính toán...";
+    return tool.summary ? `Đã tính toán (${tool.summary})` : "Đã tính toán";
+  }
+  return tool.summary ? `${tool.name}: ${tool.summary}` : tool.name;
+}
+
 export function ChatPanel({
   turns,
   busy,
@@ -85,12 +101,23 @@ export function ChatPanel({
   onFeedback,
 }: Props) {
   const [input, setInput] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (turns.length === 0) return;
     messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
   }, [turns, busy]);
+
+  const handleCopy = async (turnId: string, text: string) => {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedId(turnId);
+      setTimeout(() => setCopiedId((prev) => (prev === turnId ? null : prev)), 1500);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -130,16 +157,28 @@ export function ChatPanel({
               <div className="tool-pills">
                 {turn.tools.map((t) => (
                   <span key={t.id} className={t.status === "running" ? "tool-pill running" : "tool-pill"}>
-                    {t.name}
-                    {t.summary ? `: ${t.summary}` : "..."}
+                    <span className="tool-dot" aria-hidden="true" />
+                    {formatToolLabel(t)}
                   </span>
                 ))}
               </div>
             )}
             <div className="msg-body">
-              {turn.role === "assistant"
-                ? renderAssistantContent(turn.content || (busy ? "..." : ""), turn.sources, onSelectCitation)
-                : turn.content}
+              {turn.role === "assistant" ? (
+                turn.content ? (
+                  renderAssistantContent(turn.content, turn.sources, onSelectCitation)
+                ) : busy ? (
+                  <span className="typing-dots" aria-label="Đang trả lời">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                ) : (
+                  ""
+                )
+              ) : (
+                turn.content
+              )}
             </div>
             {turn.role === "assistant" && turn.traceId && (
               <div className="msg-actions">
@@ -150,6 +189,15 @@ export function ChatPanel({
                     onClick={() => onSelectCitation(turn.sources!, turn.sources![0].n)}
                   >
                     Xem {turn.sources.length} nguồn
+                  </button>
+                )}
+                {turn.content && (
+                  <button
+                    type="button"
+                    className={copiedId === turn.id ? "fb-btn active" : "fb-btn"}
+                    onClick={() => void handleCopy(turn.id, turn.content)}
+                  >
+                    {copiedId === turn.id ? "Đã sao chép" : "Sao chép"}
                   </button>
                 )}
                 <button
@@ -207,7 +255,12 @@ export function ChatPanel({
                 if (file) await onAttachInvoice(file);
               }}
             />
-            {invoiceBusy ? "Đang đọc ảnh..." : "+ Ảnh hoá đơn"}
+            <svg className="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+              <rect x="3" y="4" width="14" height="12" rx="2" />
+              <circle cx="7.5" cy="8.5" r="1.2" fill="currentColor" stroke="none" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 14l3.5-3.5 2.5 2.5 2-2 2 3" />
+            </svg>
+            {invoiceBusy ? "Đang đọc ảnh..." : "Ảnh hoá đơn"}
           </label>
           <input
             type="text"

@@ -59,7 +59,7 @@ export function DocsSidebar({
       </div>
 
       <div className="sidebar-section">
-        <h2>Tải PDF của bạn (WASM)</h2>
+        <h2>Tải tài liệu PDF</h2>
         <label
           className={dragging ? "dropzone dragging" : "dropzone"}
           onDragOver={(e) => {
@@ -79,6 +79,9 @@ export function DocsSidebar({
               if (file) await onUploadPdf(file);
             }}
           />
+          <svg className="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v1a2 2 0 002 2h12a2 2 0 002-2v-1" />
+          </svg>
           <span>Kéo thả PDF hoặc bấm để chọn</span>
           <small>Tối đa 50 MB · 300 trang · Tự xoá sau 24 giờ</small>
         </label>
@@ -122,11 +125,14 @@ export function DocsSidebar({
               <div>
                 <div className="doc-title">{d.title}</div>
                 <div className="doc-meta">
-                  {d.pages} trang · {d.license}{" "}
+                  {d.pages} trang
                   {d.source.startsWith("http") && (
-                    <a href={d.source} target="_blank" rel="noreferrer">
-                      Nguồn
-                    </a>
+                    <>
+                      {" · "}
+                      <a href={d.source} target="_blank" rel="noreferrer" title={d.license}>
+                        Nguồn
+                      </a>
+                    </>
                   )}
                 </div>
               </div>

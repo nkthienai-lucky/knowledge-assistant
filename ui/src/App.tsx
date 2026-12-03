@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   analyzeInvoice,
   deleteDoc,
@@ -69,6 +69,11 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [stats, setStats] = useState<StatsPayload | null>(null);
+  const sourcesRef = useRef<HTMLElement | null>(null);
+  const showAdmin =
+    typeof window !== "undefined" &&
+    (new URLSearchParams(window.location.search).has("admin") ||
+      new URLSearchParams(window.location.search).has("debug"));
 
   const refreshDocs = useCallback(async () => {
     const d = await listDocs();
@@ -99,22 +104,22 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
 
   const handleUploadPdf = async (file: File) => {
     setUploadError(null);
-    setUploadState("Đang tách chữ PDF bằng ka-wasm...");
+    setUploadState("Đang đọc nội dung PDF trên thiết bị...");
     try {
       const parsed = await parsePdf(file);
       if (parsed.scanned) {
         setUploadState(null);
         setUploadError(
-          `PDF này có ${parsed.emptyPages}/${parsed.pages} trang không có lớp chữ (PDF quét). Vui lòng dùng OCR hoặc PDF có text.`,
+          `PDF này có ${parsed.emptyPages}/${parsed.pages} trang không có lớp chữ (PDF quét). Vui lòng dùng PDF có văn bản.`,
         );
         return;
       }
       if (parsed.textChars >= 1000 && !parsed.diacriticsOk) {
         setUploadState(
-          `Cảnh báo dấu tiếng Việt (${(parsed.diacriticsRatio * 100).toFixed(1)}%): đang tải ${parsed.chunks.length} đoạn...`,
+          `Cảnh báo dấu tiếng Việt (${(parsed.diacriticsRatio * 100).toFixed(1)}%): đang xử lý ${parsed.chunks.length} phần...`,
         );
       } else {
-        setUploadState(`Đang tải 0/${parsed.chunks.length} đoạn...`);
+        setUploadState(`Đang chuẩn bị 0/${parsed.chunks.length} phần...`);
       }
 
       await uploadDocBatches(
@@ -129,13 +134,18 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
             text: c.text,
           })),
         },
-        (done, total) => setUploadState(`Đang nạp vector ${done}/${total}...`),
+        (done, total) => setUploadState(`Đang lưu chỉ mục tài liệu (${done}/${total})...`),
       );
-      setUploadState(`Đã tải xong (${parsed.chunks.length} đoạn, lưu 24h).`);
+      setUploadState("Đã sẵn sàng hỏi đáp (tự xoá sau 24 giờ).");
       await refreshDocs();
     } catch (e) {
       setUploadState(null);
-      setUploadError(e instanceof Error ? e.message : "Tải PDF thất bại");
+      const msg = e instanceof Error ? e.message : "";
+      if (!msg || /Tải PDF thất bại|invalid file|cannot parse/i.test(msg)) {
+        setUploadError("Không đọc được file PDF này. Vui lòng kiểm tra file có bị hỏng hoặc đặt mật khẩu không.");
+      } else {
+        setUploadError(msg);
+      }
     }
   };
 
@@ -156,7 +166,7 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
   const handleAttachInvoice = async (file: File) => {
     setInvoiceBusy(true);
     setInvoiceError(null);
-    setInvoiceStatus("Đang đọc ảnh hoá đơn (lần đầu khởi động GPU có thể mất ~1–2 phút)...");
+    setInvoiceStatus("Đang đọc ảnh hoá đơn (có thể mất 15–30 giây ở lần đầu)...");
     try {
       const b64 = await fileToBase64(file);
       let res: Record<string, unknown>;
@@ -164,7 +174,7 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
         res = await analyzeInvoice(b64, "invoice_v1");
       } catch (firstErr) {
         if (!isRetryableInvoiceError(firstErr)) throw firstErr;
-        setInvoiceStatus("GPU OCR đang khởi động nguội, đang tự động thử lại...");
+        setInvoiceStatus("Hệ thống đọc ảnh đang khởi động, đang tự động thử lại...");
         if (invoiceRetryDelayMs > 0) {
           await new Promise((r) => setTimeout(r, invoiceRetryDelayMs));
         }
@@ -177,7 +187,7 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
       setInvoiceStatus(null);
       setInvoiceError(
         e instanceof Error
-          ? `Hoá đơn chưa đọc được (${e.message}). Nếu GPU vừa khởi động, vui lòng thử lại sau vài giây.`
+          ? `Hoá đơn chưa đọc được (${e.message}). Vui lòng thử lại sau vài giây.`
           : "Không đọc được ảnh hoá đơn. Vui lòng thử lại.",
       );
     } finally {
@@ -288,24 +298,34 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div>
-          <h1>Knowledge Assistant</h1>
-          <span className="subtitle">RAG có trích dẫn · Agent 3 tool · Cloudflare Workers Free</span>
+        <div className="brand">
+          <div className="brand-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M7 4h7l4 4v12a1 1 0 01-1 1H7a1 1 0 01-1-1V5a1 1 0 011-1z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M14 4v4h4M9 13h6M9 17h4" />
+            </svg>
+          </div>
+          <div>
+            <h1>Trợ lý Tài liệu</h1>
+            <span className="subtitle">Hỏi đáp tài liệu PDF, đọc hoá đơn &amp; tính toán nhanh</span>
+          </div>
         </div>
         <div className="topbar-actions">
           <button type="button" className="btn-ghost" onClick={handleNewChat} disabled={busy}>
             Cuộc trò chuyện mới
           </button>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => {
-              setMetricsOpen(true);
-              void refreshStats();
-            }}
-          >
-            Giám sát &amp; Số liệu
-          </button>
+          {showAdmin && (
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                setMetricsOpen(true);
+                void refreshStats();
+              }}
+            >
+              Giám sát &amp; Số liệu
+            </button>
+          )}
         </div>
       </header>
 
@@ -336,6 +356,9 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
           onSelectCitation={(sources, n) => {
             setActiveSources(sources);
             setActiveCitationN(n);
+            if (typeof window !== "undefined" && window.innerWidth <= 980) {
+              sourcesRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+            }
           }}
           onFeedback={handleFeedback}
         />
@@ -345,6 +368,7 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
           activeIndex={activeCitationN}
           onSelect={setActiveCitationN}
           docTitles={docTitles}
+          panelRef={sourcesRef}
         />
       </main>
 
