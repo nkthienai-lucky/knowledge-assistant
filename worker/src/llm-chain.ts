@@ -17,10 +17,22 @@ const list = (raw: string) => raw.split(",").map((s) => s.trim()).filter((s) => 
  * only openly licensed text may go there: `openText` must also be true, which the caller
  * sets only when every passage is marked as openly licensed. LLM_* comes last.
  */
-export function llmChain(env: Env, corpus: string, openText: boolean): LlmConfig[] {
+export type ProviderPolicy = "default" | "fallback_only";
+
+export function llmChain(
+  env: Env,
+  corpus: string,
+  openText: boolean,
+  providers: ProviderPolicy = "default",
+): LlmConfig[] {
   const chain: LlmConfig[] = [];
   const key = env.GEMINI_API_KEY?.trim() ?? "";
-  if (openText && key !== "" && list(env.GEMINI_CORPORA ?? DEFAULT_GEMINI_CORPORA).includes(corpus)) {
+  if (
+    providers !== "fallback_only" &&
+    openText &&
+    key !== "" &&
+    list(env.GEMINI_CORPORA ?? DEFAULT_GEMINI_CORPORA).includes(corpus)
+  ) {
     for (const model of list(env.GEMINI_MODELS ?? DEFAULT_GEMINI_MODELS)) {
       chain.push({ baseUrl: GEMINI_BASE_URL, apiKey: key, model, timeoutMs: GEMINI_TIMEOUT_MS });
     }

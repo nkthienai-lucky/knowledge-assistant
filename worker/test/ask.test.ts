@@ -214,7 +214,7 @@ describe("POST /api/ask", () => {
     expect(sources[0].excerpt.startsWith("passage 0 ")).toBe(true);
 
     expect(evs.slice(1, 4).map((x) => (x.data as { t: string }).t)).toEqual(["Câu trả lời ", "[1]", " và [2]."]);
-    expect(evs[4].data).toEqual({ abstained: false, cited: [1, 2], answer: "Câu trả lời [1] và [2]." });
+    expect(evs[4].data).toEqual({ abstained: false, cited: [1, 2], answer: "Câu trả lời [1] và [2].", model: "test-model" });
 
     // The LLM got the configured model, the passages and the trimmed question.
     const [url, init] = spy.mock.calls[0] as [string, RequestInit];
@@ -259,7 +259,7 @@ describe("POST /api/ask", () => {
     const { env: e } = await fivePassages({ rerank: () => 0.3 }, { ABSTAIN_MIN_SCORE: "0.3" });
     vi.spyOn(globalThis, "fetch").mockResolvedValue(llmBody([delta("x [1]"), DONE]));
     const evs = await events(await call(ask({ question: "q" }), e));
-    expect(evs.at(-1)).toEqual({ event: "done", data: { abstained: false, cited: [1], answer: "x [1]" } });
+    expect(evs.at(-1)).toEqual({ event: "done", data: { abstained: false, cited: [1], answer: "x [1]", model: "test-model" } });
   });
 
   it("non-numeric ABSTAIN_MIN_SCORE fails closed with an internal error and no LLM call", async () => {
@@ -295,14 +295,14 @@ describe("POST /api/ask", () => {
     const { env: e } = await fivePassages();
     vi.spyOn(globalThis, "fetch").mockResolvedValue(llmBody([delta("Bịa ra [9]."), DONE]));
     const evs = await events(await call(ask({ question: "q" }), e));
-    expect(evs.at(-1)).toEqual({ event: "done", data: { abstained: true, cited: [], answer: ABSTAIN } });
+    expect(evs.at(-1)).toEqual({ event: "done", data: { abstained: true, cited: [], answer: ABSTAIN, model: "test-model" } });
   });
 
   it("model returning ABSTAIN -> done.abstained with ABSTAIN", async () => {
     const { env: e } = await fivePassages();
     vi.spyOn(globalThis, "fetch").mockResolvedValue(llmBody([delta(ABSTAIN), DONE]));
     const evs = await events(await call(ask({ question: "q" }), e));
-    expect(evs.at(-1)).toEqual({ event: "done", data: { abstained: true, cited: [], answer: ABSTAIN } });
+    expect(evs.at(-1)).toEqual({ event: "done", data: { abstained: true, cited: [], answer: ABSTAIN, model: "test-model" } });
   });
 
   it("finish_reason length -> done.truncated true", async () => {
@@ -311,7 +311,7 @@ describe("POST /api/ask", () => {
     const evs = await events(await call(ask({ question: "q" }), e));
     expect(evs.at(-1)).toEqual({
       event: "done",
-      data: { abstained: false, cited: [1], answer: "Cắt ngang [1]", truncated: true },
+      data: { abstained: false, cited: [1], answer: "Cắt ngang [1]", truncated: true, model: "test-model" },
     });
   });
 
@@ -447,6 +447,73 @@ describe("POST /api/ask", () => {
       const res = await call(ask({ question: `  ${"a".repeat(1000)}  ` }), makeEnv().env);
       expect(res.status).toBe(200);
       await res.text();
+    });
+  });
+
+  describe("staging-only eval switches", () => {
+    it("staging honours rerank:false for one request", async () => {
+      await seed([{ id: "c0", text: "passage 0" }]);
+      const aiModels: string[] = [];
+      const base = makeEnv({ vectors: [{ id: "c0", score: 1 }] }).env;
+      const e = {
+        ...base,
+        RERANK: "on",
+        AI: {
+          async run(model: string) {
+            aiModels.push(model);
+            return { data: [[1, 0, 0]] };
+          },
+        },
+      } as unknown as Env;
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(llmBody([delta("ok [1]"), DONE]));
+      const evs = await events(await call(ask({ question: "q", rerank: false }), e));
+      expect(evs.at(-1)?.event).toBe("done");
+      expect(aiModels).toEqual(["@cf/qwen/qwen3-embedding-0.6b"]);
+    });
+
+    it("staging providers:fallback_only skips Gemini on public corpus", async () => {
+      await env.DB.prepare("INSERT OR IGNORE INTO documents VALUES ('docpub', 'public', 't', 's', 'CC-BY-4.0', 1, '2026-12-02')").run();
+      await env.DB.prepare("INSERT INTO chunks VALUES ('pub0', 'docpub', 'public', 0, 1, 1, 'public text')").run();
+      const base = makeEnv({}, { GEMINI_API_KEY: "g-key" }).env;
+      const e = {
+        ...base,
+        VEC: {
+          query: async () => ({
+            matches: [{ id: "pub0", score: 1, metadata: { doc_id: "docpub", page_start: 1, page_end: 1, text: "public text", open_license: true } }],
+          }),
+        },
+      } as unknown as Env;
+      const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(llmBody([delta("ok [1]"), DONE]));
+      const evs = await events(await call(ask({ question: "q", corpus: "public", providers: "fallback_only" }), e));
+      const sentModel = (JSON.parse(String(spy.mock.calls[0][1]?.body)) as { model: string }).model;
+      expect(sentModel).toBe("test-model");
+      expect((evs.at(-1)?.data as { model?: string }).model).toBe("test-model");
+    });
+
+    it("production rejects rerank and providers with 400", async () => {
+      const { env: e } = makeEnv({}, { ENVIRONMENT: "production" });
+      expect((await call(ask({ question: "q", rerank: false }), e)).status).toBe(400);
+      expect((await call(ask({ question: "q", providers: "fallback_only" }), e)).status).toBe(400);
+    });
+
+    it("done carries model and version on staging only", async () => {
+      const { env: stagingEnv } = await fivePassages({}, { CF_VERSION_METADATA: { id: "ver-123" } });
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => llmBody([delta("ok [1]"), DONE]));
+      const stagingEvs = await events(await call(ask({ question: "q" }), stagingEnv));
+      expect(stagingEvs.at(-1)?.data).toEqual({
+        abstained: false,
+        cited: [1],
+        answer: "ok [1]",
+        model: "test-model",
+        version: "ver-123",
+      });
+
+      const { env: prodEnv } = makeEnv({ vectors: [{ id: "c0", score: 1 }] }, { ENVIRONMENT: "production", CF_VERSION_METADATA: { id: "ver-123" } });
+      const prodEvs = await events(await call(ask({ question: "q" }), prodEnv));
+      const prodDone = prodEvs.at(-1)?.data as Record<string, unknown>;
+      expect(prodDone).toEqual({ abstained: false, cited: [1], answer: "ok [1]" });
+      expect("model" in prodDone).toBe(false);
+      expect("version" in prodDone).toBe(false);
     });
   });
 });

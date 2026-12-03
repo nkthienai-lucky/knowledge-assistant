@@ -2,6 +2,7 @@ export interface Env {
   AI: Ai;
   VEC: VectorizeIndex;
   DB: D1Database;
+  CF_VERSION_METADATA?: { id: string; tag?: string };
   // Secrets (wrangler secret put / .dev.vars); never in wrangler.jsonc.
   STAGING_TOKEN: string;
   LLM_BASE_URL: string;

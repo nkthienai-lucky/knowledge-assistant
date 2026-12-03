@@ -36,6 +36,7 @@
   "env": {
     "staging": {
       "observability": { "enabled": true },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       // Run next to Singapore. Google refuses Gemini calls from some locations: every call
       // from the Hong Kong colo failed with HTTP 400 while Singapore calls succeeded.
       "placement": { "region": "gcp:asia-southeast1" },

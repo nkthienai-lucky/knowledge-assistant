@@ -2,7 +2,7 @@ import { validateCitations } from "./citations";
 import type { Env } from "./env";
 import { json } from "./http";
 import { LlmError } from "./llm";
-import { llmChain, streamChain } from "./llm-chain";
+import { llmChain, streamChain, type ProviderPolicy } from "./llm-chain";
 import { ABSTAIN, buildMessages } from "./prompt";
 import { checkQuota } from "./quota";
 import { retrieve, type Passage } from "./retrieval";
@@ -15,10 +15,23 @@ export const EXCERPT_CHARS = 300;
 export const CORPORA = ["corpus", "public"];
 
 type Mode = "v2a" | "v2b";
-type AskRequest = { question: string; mode: Mode; corpus: string };
+type AskRequest = {
+  question: string;
+  mode: Mode;
+  corpus: string;
+  rerank?: boolean;
+  providers?: ProviderPolicy;
+};
 
 export type Source = { n: number; chunkId: string; docId: string; pageStart: number; pageEnd: number; excerpt: string };
-export type Done = { abstained: boolean; cited: number[]; answer: string; truncated?: true };
+export type Done = {
+  abstained: boolean;
+  cited: number[];
+  answer: string;
+  truncated?: true;
+  model?: string;
+  version?: string;
+};
 
 /** Corpora this environment serves (ALLOWED_CORPORA); only the open one unless configured. */
 function allowedCorpora(env: Env): string[] {
@@ -67,7 +80,13 @@ async function parseBody(req: Request, env: Env): Promise<AskRequest | Response>
     return invalid();
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return invalid();
-  const { question, mode, corpus } = body as { question?: unknown; mode?: unknown; corpus?: unknown };
+  const { question, mode, corpus, rerank, providers } = body as {
+    question?: unknown;
+    mode?: unknown;
+    corpus?: unknown;
+    rerank?: unknown;
+    providers?: unknown;
+  };
 
   if (typeof question !== "string") return invalid();
   const q = question.trim();
@@ -75,10 +94,21 @@ async function parseBody(req: Request, env: Env): Promise<AskRequest | Response>
   if (chars === 0 || chars > MAX_QUESTION_CHARS) return invalid();
 
   if (mode !== undefined && mode !== "v2a" && mode !== "v2b") return invalid();
+  if (rerank !== undefined || providers !== undefined) {
+    if (env.ENVIRONMENT !== "staging") return invalid();
+    if (rerank !== undefined && typeof rerank !== "boolean") return invalid();
+    if (providers !== undefined && providers !== "default" && providers !== "fallback_only") return invalid();
+  }
   const allowed = allowedCorpora(env);
   const wanted = corpus === undefined ? env.DEFAULT_CORPUS || allowed[0] : corpus;
   if (typeof wanted !== "string" || !allowed.includes(wanted)) return invalid();
-  return { question: q, mode: (mode as Mode | undefined) ?? env.RETRIEVAL_MODE, corpus: wanted };
+  return {
+    question: q,
+    mode: (mode as Mode | undefined) ?? env.RETRIEVAL_MODE,
+    corpus: wanted,
+    rerank: rerank as boolean | undefined,
+    providers: providers as ProviderPolicy | undefined,
+  };
 }
 
 /** First EXCERPT_CHARS UTF-16 units, without leaving half of a surrogate pair at the end. */
@@ -111,7 +141,7 @@ function fail(sink: SseSink, code: string): void {
   sink.send("error", { code });
 }
 
-async function answer(env: Env, { question, mode, corpus }: AskRequest, sink: SseSink): Promise<void> {
+async function answer(env: Env, { question, mode, corpus, rerank, providers }: AskRequest, sink: SseSink): Promise<void> {
   const phases: Record<string, number> = {};
   let outcome = "error";
   let passageCount = 0;
@@ -119,14 +149,18 @@ async function answer(env: Env, { question, mode, corpus }: AskRequest, sink: Ss
   const requestStarted = performance.now();
   try {
     // Before retrieval, assume the best case; the real chain depends on the passages' licences.
-    if (llmChain(env, corpus, true).length === 0) return fail(sink, "llm_not_configured");
+    if (llmChain(env, corpus, true, providers).length === 0) return fail(sink, "llm_not_configured");
     const threshold = minScore(env);
     if (!Number.isFinite(threshold)) return fail(sink, "internal"); // misconfigured var: fail closed
 
     let passages: Passage[];
     const retrieveStarted = performance.now();
     try {
-      passages = await retrieve(env, question, { namespaces: [corpus], mode, rerank: env.RERANK !== "off" });
+      passages = await retrieve(env, question, {
+        namespaces: [corpus],
+        mode,
+        rerank: rerank ?? env.RERANK !== "off",
+      });
       phases.retrieveMs = Math.round(performance.now() - retrieveStarted);
     } catch {
       phases.retrieveMs = Math.round(performance.now() - retrieveStarted);
@@ -138,12 +172,16 @@ async function answer(env: Env, { question, mode, corpus }: AskRequest, sink: Ss
     const top = passages.reduce((m, p) => Math.max(m, p.score), Number.NEGATIVE_INFINITY);
     if (passages.length === 0 || top < threshold) {
       sink.send("sources", []);
-      sink.send("done", { abstained: true, cited: [], answer: ABSTAIN } satisfies Done);
+      const done: Done = { abstained: true, cited: [], answer: ABSTAIN };
+      if (env.ENVIRONMENT === "staging" && env.CF_VERSION_METADATA?.id) {
+        done.version = env.CF_VERSION_METADATA.id;
+      }
+      sink.send("done", done);
       outcome = "abstained";
       return;
     }
 
-    const chain = llmChain(env, corpus, passages.every((p) => p.open === true));
+    const chain = llmChain(env, corpus, passages.every((p) => p.open === true), providers);
     if (chain.length === 0) return fail(sink, "llm_not_configured");
     sink.send("sources", sources(passages));
     let text = "";
@@ -171,6 +209,10 @@ async function answer(env: Env, { question, mode, corpus }: AskRequest, sink: Ss
     const check = validateCitations(text, passages.length);
     const done: Done = { abstained: check.abstained, cited: check.cited, answer: check.abstained ? ABSTAIN : text };
     if (truncated) done.truncated = true;
+    if (env.ENVIRONMENT === "staging") {
+      if (model) done.model = model;
+      if (env.CF_VERSION_METADATA?.id) done.version = env.CF_VERSION_METADATA.id;
+    }
     sink.send("done", done);
     phases.finalizeMs = Math.round(performance.now() - finalizeStarted);
     outcome = check.abstained ? "abstained" : "done";
