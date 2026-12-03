@@ -399,7 +399,13 @@ fn vector_metadata_carries_text_unless_too_large() {
         mk(0, "Tiếng Việt \"quoted\"\nline".into()),
         mk(1, "x".repeat(MAX_META_TEXT_BYTES + 1)),
     ];
-    let nd = vectors_ndjson("corpus", &chunks, &[vec![0.0; 4], vec![0.0; 4]]);
+    let nd = vectors_ndjson(
+        "corpus",
+        "CC-BY-4.0",
+        &chunks,
+        &[vec![0.0; 4], vec![0.0; 4]],
+    );
+    assert!(nd.contains("\"open_license\":true"));
     let rows: Vec<serde_json::Value> = nd
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -410,4 +416,21 @@ fn vector_metadata_carries_text_unless_too_large() {
         "oversize text is left out"
     );
     assert!(rows[1]["metadata"]["page_end"] == 2);
+}
+
+#[test]
+fn only_approved_open_licences_are_marked_open() {
+    use ka_ingest::artifacts::is_open_license;
+    for yes in ["CC-BY-4.0", "cc-by-sa-4.0", "CC0-1.0", "public-domain"] {
+        assert!(is_open_license(yes), "{yes}");
+    }
+    for no in [
+        "",
+        "copyrighted; staging eval only",
+        "CC-BY-NC-4.0",
+        "see source",
+        "CC-BY-4.0 (claimed)",
+    ] {
+        assert!(!is_open_license(no), "{no}");
+    }
 }

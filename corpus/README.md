@@ -50,7 +50,7 @@ curl -sSL -o DigMassEdu_Movement.pdf "https://zenodo.org/records/14515376/files/
 sha256sum DigMassEdu_Movement.pdf    # must match the value above
 cd -  # back to the repo
 cargo run --release -p ka-ingest -- --pdf /tmp/ka-corpus/digmassedu/DigMassEdu_Movement.pdf \
-  --namespace corpus --title "Phong trào Bình dân học vụ số" \
+  --namespace public --title "Phong trào Bình dân học vụ số" \
   --source https://zenodo.org/records/14515376 --license CC-BY-4.0 --out /tmp/ka-corpus-out/digmassedu --dry-run
 ```
 

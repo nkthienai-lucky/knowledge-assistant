@@ -35,6 +35,16 @@ struct VectorMeta<'a> {
     /// push the metadata past the Vectorize 10 KiB limit; the Worker then falls back to D1.
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a str>,
+    /// True only for an approved open licence. The Worker sends text to a provider whose
+    /// terms allow reuse of the input only when every passage carries it.
+    open_license: bool,
+}
+
+/// Exact licence names accepted as open; anything else (including non-commercial) is not.
+const OPEN_LICENSES: [&str; 4] = ["cc0-1.0", "cc-by-4.0", "cc-by-sa-4.0", "public-domain"];
+
+pub fn is_open_license(license: &str) -> bool {
+    OPEN_LICENSES.contains(&license.to_ascii_lowercase().as_str())
 }
 
 /// Vectorize allows 10 KiB of metadata per vector; keep room for the other fields.
@@ -49,7 +59,12 @@ struct VectorLine<'a> {
 }
 
 /// One JSON object per line, in `wrangler vectorize insert --file` format.
-pub fn vectors_ndjson(namespace: &str, chunks: &[Chunk], vectors: &[Vec<f32>]) -> String {
+pub fn vectors_ndjson(
+    namespace: &str,
+    license: &str,
+    chunks: &[Chunk],
+    vectors: &[Vec<f32>],
+) -> String {
     assert_eq!(chunks.len(), vectors.len(), "one vector per chunk");
     let mut out = String::new();
     for (c, v) in chunks.iter().zip(vectors) {
@@ -62,6 +77,7 @@ pub fn vectors_ndjson(namespace: &str, chunks: &[Chunk], vectors: &[Vec<f32>]) -
                 page_start: c.page_start,
                 page_end: c.page_end,
                 text: (c.text.len() <= MAX_META_TEXT_BYTES).then_some(c.text.as_str()),
+                open_license: is_open_license(license),
             },
         };
         out.push_str(&serde_json::to_string(&line).expect("serializable"));

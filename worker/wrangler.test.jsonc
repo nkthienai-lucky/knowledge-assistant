@@ -15,6 +15,7 @@
   "vars": {
     "ENVIRONMENT": "staging", "RETRIEVAL_MODE": "v2a", "ABSTAIN_MIN_SCORE": "0",
     // High so unrelated tests never hit a quota; quota.test.ts sets its own.
+    "ALLOWED_CORPORA": "corpus,public", "DEFAULT_CORPUS": "corpus",
     "ASK_PER_MINUTE": "100000", "ASK_PER_IP_DAY": "100000", "ASK_PER_DAY": "100000"
   }
 }

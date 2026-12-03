@@ -150,7 +150,7 @@ pub fn run(opts: &Opts, client: Option<&EmbedClient>) -> Result<Summary, IngestE
             remove_stale(&opts.out.join("chunks.jsonl"))?;
             write(
                 &opts.out.join("vectors.ndjson"),
-                &vectors_ndjson(&opts.namespace, &chunks, &v),
+                &vectors_ndjson(&opts.namespace, &opts.license, &chunks, &v),
             )?;
         }
         None => {

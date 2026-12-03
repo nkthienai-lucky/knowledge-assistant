@@ -14,6 +14,21 @@ function limit(raw: string | undefined, fallback: number): number {
   return typeof raw === "string" && Number.isSafeInteger(n) && n > 0 ? n : fallback;
 }
 
+/**
+ * The address a quota is counted against. One IPv6 client usually holds a whole /64 and can
+ * rotate inside it, so IPv6 is counted per /64; IPv4 (also in mapped form) stays whole.
+ */
+export function rateKeyAddress(ip: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return mapped[1];
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return `${groups.slice(0, 4).map((g) => (Number.parseInt(g, 16) || 0).toString(16)).join(":")}::/64`;
+}
+
 /** SHA-256 of day, secret and IP: counters never hold an address, and it changes daily. */
 async function ipTag(day: string, secret: string, ip: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${day}|${secret}|${ip}`));
@@ -33,7 +48,7 @@ export async function checkQuota(env: Env, req: Request, now = new Date()): Prom
   const perDay = limit(env.ASK_PER_DAY, DEFAULT_PER_DAY);
   const iso = now.toISOString();
   const day = iso.slice(0, 10);
-  const tag = await ipTag(day, env.STAGING_TOKEN ?? "", req.headers.get("cf-connecting-ip") ?? "unknown");
+  const tag = await ipTag(day, env.STAGING_TOKEN ?? "", rateKeyAddress(req.headers.get("cf-connecting-ip") ?? "unknown"));
   const minuteKey = `m|${iso.slice(0, 16)}|${tag}`;
   const ipDayKey = `d|${day}|${tag}`;
   const globalKey = `g|${day}`;

@@ -34,7 +34,7 @@ The edge request path: `GET /api/health` (open), `POST /api/ask` (streaming RAG 
 
 ### `POST /api/ask`
 
-Request: `{"question": string, "mode"?: "v2a" | "v2b"}` (JSON, body at most 8192 bytes, question 1-1000 characters after trimming, `mode` defaults to `RETRIEVAL_MODE`). Anything else gets `400 {"error":"invalid_question"}`.
+Request: `{"question": string, "mode"?: "v2a" | "v2b", "corpus"?: "corpus" | "public"}` (see "LLM providers and corpora") (JSON, body at most 8192 bytes, question 1-1000 characters after trimming, `mode` defaults to `RETRIEVAL_MODE`). Anything else gets `400 {"error":"invalid_question"}`.
 
 Response: `200 text/event-stream; charset=utf-8`, `Cache-Control: no-cache`. Each event is `event: <name>\ndata: <json>\n\n`, in this order:
 
@@ -49,9 +49,9 @@ Response: `200 text/event-stream; charset=utf-8`, `Cache-Control: no-cache`. Eac
 - `done` is authoritative. Tokens are streamed before the citations are checked, so a UI must replace the streamed text with `done.answer`: when `abstained` is true, `answer` is the fixed abstain sentence (`ABSTAIN` in `src/prompt.ts`) even if other tokens were shown; `cited` is `[]` then.
 - No passages, or a best rerank score below `ABSTAIN_MIN_SCORE`: the LLM is not called; the stream is `sources: []` then `done` with `abstained: true`.
 - `truncated: true` means the model stopped at `max_tokens` (`finish_reason: "length"`).
-- Error codes: `llm_not_configured` (an `LLM_*` secret is missing; which one is never said), `retrieval_failed` (Workers AI, Vectorize or D1 failed), `timeout` (no LLM byte for 30 s), `http_<status>` (LLM HTTP error), `stream_cut` (LLM stream broke, malformed, error frame, transport failure or redirect), `internal` (anything else, including a non-numeric `ABSTAIN_MIN_SCORE`). Events and logs carry only the code.
+- Error codes: `llm_not_configured` (an `LLM_*` secret is missing; which one is never said), `retrieval_failed` (Workers AI, Vectorize or D1 failed), `timeout` (no LLM byte for 30 s, 10 s for Gemini; only the last provider tried reports), `http_<status>` (LLM HTTP error), `stream_cut` (LLM stream broke, malformed, error frame, transport failure or redirect), `internal` (anything else, including a non-numeric `ABSTAIN_MIN_SCORE`). Events and logs carry only the code.
 - If the client disconnects, the LLM request is aborted and the ping timer cleared.
-- Each completed server-side ask logs one JSON diagnostic record (`console.info`) with `mode`, wall-clock `totalMs`, `passageCount`, `outcome`, and available phase durations (`retrieveMs`, `llmStreamMs`, `finalizeMs`). It contains no question, answer, passage text, provider URL or secret. These are wall-clock timings for latency investigation, not per-phase Workers CPU measurements; CPU acceptance is still evaluated from `wrangler tail` `cpuTime`.
+- Each completed server-side ask logs one JSON diagnostic record (`console.info`) with `mode`, `corpus`, `model`, wall-clock `totalMs`, `passageCount`, `outcome`, and available phase durations (`retrieveMs`, `llmStreamMs`, `finalizeMs`). It contains no question, answer, passage text, provider URL or secret. These are wall-clock timings for latency investigation, not per-phase Workers CPU measurements; CPU acceptance is still evaluated from `wrangler tail` `cpuTime`.
 
 ### `GET /api/diag/llm`
 
@@ -76,5 +76,7 @@ Tests use `wrangler.test.jsonc` (no `AI` binding, so no remote session); `wrangl
 Counted in D1 (table `usage`, migration `0002_usage.sql`) after the body is validated and before any AI work: per IP per minute (`ASK_PER_MINUTE`, default 6), per IP per UTC day (`ASK_PER_IP_DAY`, default 50) and all IPs per UTC day (`ASK_PER_DAY`, default 800, chosen to stay inside the Vectorize Free allocation). A refused call gets `429` with `{"error":"rate_limited"|"ip_daily_limit"|"daily_limit"}` and `Retry-After`; if the counters cannot be written the route fails closed with `503 {"error":"quota_unavailable"}`. Only a salted SHA-256 prefix of the IP is stored. Staging sets high per-IP limits so the measurement scripts work; a public environment should leave them unset. Apply the migration before deploying: `npx wrangler d1 migrations apply ka-<env>-db --env <env> --remote`.
 
 ## LLM providers and corpora
+
+`ALLOWED_CORPORA` (default `public`) lists what an environment may search; a request for another corpus gets `400`. `DEFAULT_CORPUS` must be one of them. Gemini additionally requires every retrieved passage to be marked `open_license` by `ka-ingest` (licences `CC0-1.0`, `CC-BY-4.0`, `CC-BY-SA-4.0`, `public-domain`; re-ingest documents loaded before 2026-12-03). `scripts/load-corpus.sh` deletes the vectors of chunks that disappeared in a re-ingest.
 
 The `/api/ask` body may carry `"corpus": "corpus" | "public"` (default `DEFAULT_CORPUS`, else `corpus`). Providers are tried in order and a failure before the first token moves on: the Gemini models in `GEMINI_MODELS` (default `gemini-3.5-flash-lite,gemini-3.1-flash-lite`, only with the `GEMINI_API_KEY` secret and only for corpora in `GEMINI_CORPORA`, default `public`), then the OpenAI-compatible provider from `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`. Gemini's Free tier terms allow Google to use and review the data: put only openly licensed text in `GEMINI_CORPORA` and tell users. Free limits seen on 2026-12-03: 15 requests/minute and 500/day per Flash-Lite model. Gemini rejects calls from some Cloudflare locations (Hong Kong), so `wrangler.jsonc` places staging near Singapore.

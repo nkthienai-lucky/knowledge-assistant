@@ -18,7 +18,9 @@ export interface Env {
   GEMINI_MODELS?: string;
   /** Comma-separated corpora allowed to reach Gemini (default "public"; empty disables it). */
   GEMINI_CORPORA?: string;
-  /** Corpus used when the request names none (default "corpus"). */
+  /** Comma-separated corpora this environment may search (default "public"). */
+  ALLOWED_CORPORA?: string;
+  /** Corpus used when the request names none (default: the first allowed one). */
   DEFAULT_CORPUS?: string;
   /** /api/ask quotas (positive integers; defaults 6 per minute and 50 per day per IP, 800 per day in total). */
   ASK_PER_MINUTE?: string;

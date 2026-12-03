@@ -107,7 +107,7 @@ describe("retrieve", () => {
     const out = await retrieve(rec.env, "q", { namespaces: ["a"], mode: "v2a", finalK: 3 });
     expect(out.map((p) => p.chunkId)).toEqual(["c7", "c6", "c5"]);
     expect(out.map((p) => p.score)).toEqual([0.7, 0.6, 0.5]);
-    expect(out[0]).toEqual({ chunkId: "c7", docId: "doc-a", pageStart: 1, pageEnd: 1, text: "text 7", score: 0.7 });
+    expect(out[0]).toEqual({ chunkId: "c7", docId: "doc-a", pageStart: 1, pageEnd: 1, text: "text 7", score: 0.7, open: false });
   });
 
   it("defaults to candidateK 20 and finalK 5", async () => {
@@ -261,7 +261,7 @@ describe("retrieve with chunk text in vector metadata", () => {
     const out = await retrieve(rec.env, "q", { namespaces: ["a"], mode: "v2a" });
     expect(rec.vecReturnMetadata).toEqual(["all"]);
     expect(rec.sql.filter((q) => q.includes("FROM chunks WHERE"))).toEqual([]);
-    expect(out[0]).toEqual({ chunkId: "m2", docId: "d1", pageStart: 3, pageEnd: 4, text: "beta", score: 1 });
+    expect(out[0]).toEqual({ chunkId: "m2", docId: "d1", pageStart: 3, pageEnd: 4, text: "beta", score: 1, open: false });
   });
 
   it("looks up only the ids whose metadata is missing or incomplete", async () => {

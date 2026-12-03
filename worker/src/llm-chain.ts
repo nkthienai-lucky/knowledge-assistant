@@ -14,12 +14,13 @@ const list = (raw: string) => raw.split(",").map((s) => s.trim()).filter((s) => 
 /**
  * Providers to try in order. Gemini (Free tier) is used only for a corpus named in
  * GEMINI_CORPORA, because its terms allow unpaid input to be used and reviewed by Google:
- * only openly licensed text may go there. The configured LLM_* provider comes last.
+ * only openly licensed text may go there: `openText` must also be true, which the caller
+ * sets only when every passage is marked as openly licensed. LLM_* comes last.
  */
-export function llmChain(env: Env, corpus: string): LlmConfig[] {
+export function llmChain(env: Env, corpus: string, openText: boolean): LlmConfig[] {
   const chain: LlmConfig[] = [];
   const key = env.GEMINI_API_KEY?.trim() ?? "";
-  if (key !== "" && list(env.GEMINI_CORPORA ?? DEFAULT_GEMINI_CORPORA).includes(corpus)) {
+  if (openText && key !== "" && list(env.GEMINI_CORPORA ?? DEFAULT_GEMINI_CORPORA).includes(corpus)) {
     for (const model of list(env.GEMINI_MODELS ?? DEFAULT_GEMINI_MODELS)) {
       chain.push({ baseUrl: GEMINI_BASE_URL, apiKey: key, model, timeoutMs: GEMINI_TIMEOUT_MS });
     }

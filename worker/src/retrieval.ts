@@ -9,6 +9,8 @@ export type Passage = {
   text: string;
   /** Reranker score; higher is better. */
   score: number;
+  /** True only when the vector metadata marks an approved open licence. */
+  open?: boolean;
 };
 
 export type RetrieveOptions = {
@@ -34,7 +36,7 @@ const MAX_CANDIDATE_K = 50;
 // Narrow view of the AI binding; the response shapes were verified in the 2026-12-02 spike.
 type AiRunner = { run(model: string, input: unknown): Promise<unknown> };
 
-type ChunkRow = { id: string; doc_id: string; page_start: number; page_end: number; text: string };
+type ChunkRow = { id: string; doc_id: string; page_start: number; page_end: number; text: string; open?: boolean };
 
 /** Reciprocal rank fusion. Ties keep first-seen order. */
 export function rrf(lists: string[][], k = 60): string[] {
@@ -74,7 +76,7 @@ function rowFromMetadata(id: string, md: Record<string, unknown> | undefined): C
   const { doc_id, page_start, page_end, text } = md;
   if (typeof doc_id !== "string" || typeof text !== "string" || text === "") return null;
   if (typeof page_start !== "number" || typeof page_end !== "number") return null;
-  return { id, doc_id, page_start, page_end, text };
+  return { id, doc_id, page_start, page_end, text, open: md.open_license === true };
 }
 
 async function vectorCandidates(
@@ -175,6 +177,7 @@ export async function retrieve(env: Env, query: string, opts: RetrieveOptions): 
       pageEnd: r.page_end,
       text: r.text,
       score: 1 / (i + 1),
+      open: r.open === true,
     }));
   }
 
@@ -196,6 +199,7 @@ export async function retrieve(env: Env, query: string, opts: RetrieveOptions): 
       pageEnd: row.page_end,
       text: row.text,
       score: entry.score,
+      open: row.open === true,
     });
   }
   passages.sort((a, b) => b.score - a.score);

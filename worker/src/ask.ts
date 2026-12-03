@@ -20,6 +20,12 @@ type AskRequest = { question: string; mode: Mode; corpus: string };
 export type Source = { n: number; chunkId: string; docId: string; pageStart: number; pageEnd: number; excerpt: string };
 export type Done = { abstained: boolean; cited: number[]; answer: string; truncated?: true };
 
+/** Corpora this environment serves (ALLOWED_CORPORA); only the open one unless configured. */
+function allowedCorpora(env: Env): string[] {
+  const names = (env.ALLOWED_CORPORA ?? "public").split(",").map((s) => s.trim());
+  return names.filter((n) => CORPORA.includes(n));
+}
+
 const invalid = () => json({ error: "invalid_question" }, 400);
 
 /** Reads at most `max` bytes of the body; null when the body is larger. */
@@ -69,12 +75,10 @@ async function parseBody(req: Request, env: Env): Promise<AskRequest | Response>
   if (chars === 0 || chars > MAX_QUESTION_CHARS) return invalid();
 
   if (mode !== undefined && mode !== "v2a" && mode !== "v2b") return invalid();
-  if (corpus !== undefined && !CORPORA.includes(corpus as string)) return invalid();
-  return {
-    question: q,
-    mode: (mode as Mode | undefined) ?? env.RETRIEVAL_MODE,
-    corpus: (corpus as string | undefined) ?? (env.DEFAULT_CORPUS || "corpus"),
-  };
+  const allowed = allowedCorpora(env);
+  const wanted = corpus === undefined ? env.DEFAULT_CORPUS || allowed[0] : corpus;
+  if (typeof wanted !== "string" || !allowed.includes(wanted)) return invalid();
+  return { question: q, mode: (mode as Mode | undefined) ?? env.RETRIEVAL_MODE, corpus: wanted };
 }
 
 /** First EXCERPT_CHARS UTF-16 units, without leaving half of a surrogate pair at the end. */
@@ -114,8 +118,8 @@ async function answer(env: Env, { question, mode, corpus }: AskRequest, sink: Ss
   let model: string | undefined;
   const requestStarted = performance.now();
   try {
-    const chain = llmChain(env, corpus);
-    if (chain.length === 0) return fail(sink, "llm_not_configured");
+    // Before retrieval, assume the best case; the real chain depends on the passages' licences.
+    if (llmChain(env, corpus, true).length === 0) return fail(sink, "llm_not_configured");
     const threshold = minScore(env);
     if (!Number.isFinite(threshold)) return fail(sink, "internal"); // misconfigured var: fail closed
 
@@ -139,6 +143,8 @@ async function answer(env: Env, { question, mode, corpus }: AskRequest, sink: Ss
       return;
     }
 
+    const chain = llmChain(env, corpus, passages.every((p) => p.open === true));
+    if (chain.length === 0) return fail(sink, "llm_not_configured");
     sink.send("sources", sources(passages));
     let text = "";
     let truncated = false;

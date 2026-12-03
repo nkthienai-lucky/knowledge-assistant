@@ -22,21 +22,21 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("llmChain", () => {
   it("puts both Gemini Flash-Lite models before the existing provider for an allowed corpus", () => {
-    const chain = llmChain(e(), "public");
+    const chain = llmChain(e(), "public", true);
     expect(chain.map((c) => c.model)).toEqual(["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "old-model"]);
     expect(chain[0].baseUrl).toBe("https://generativelanguage.googleapis.com/v1beta/openai");
     expect(chain[0].apiKey).toBe("g-key");
   });
 
   it("never sends a corpus outside GEMINI_CORPORA to Gemini", () => {
-    expect(llmChain(e(), "corpus").map((c) => c.model)).toEqual(["old-model"]);
-    expect(llmChain(e({ GEMINI_CORPORA: "" }), "public").map((c) => c.model)).toEqual(["old-model"]);
+    expect(llmChain(e(), "corpus", true).map((c) => c.model)).toEqual(["old-model"]);
+    expect(llmChain(e({ GEMINI_CORPORA: "" }), "public", true).map((c) => c.model)).toEqual(["old-model"]);
   });
 
   it("works without a Gemini key or without the old provider", () => {
-    expect(llmChain(e({ GEMINI_API_KEY: " " }), "public").map((c) => c.model)).toEqual(["old-model"]);
-    expect(llmChain(e({ LLM_API_KEY: "" }), "corpus")).toEqual([]);
-    expect(llmChain(e({ LLM_API_KEY: "", GEMINI_MODELS: "m1" }), "public").map((c) => c.model)).toEqual(["m1"]);
+    expect(llmChain(e({ GEMINI_API_KEY: " " }), "public", true).map((c) => c.model)).toEqual(["old-model"]);
+    expect(llmChain(e({ LLM_API_KEY: "" }), "corpus", true)).toEqual([]);
+    expect(llmChain(e({ LLM_API_KEY: "", GEMINI_MODELS: "m1" }), "public", true).map((c) => c.model)).toEqual(["m1"]);
   });
 });
 
@@ -83,7 +83,7 @@ describe("POST /api/ask corpus", () => {
     VEC: {
       query: async (_v: number[], o: { namespace: string }) => {
         namespaces.push(o.namespace);
-        return { matches: [{ id: "x", score: 1, metadata: { doc_id: "d", page_start: 1, page_end: 1, text: "T" } }] };
+        return { matches: [{ id: "x", score: 1, metadata: { doc_id: "d", page_start: 1, page_end: 1, text: "T", open_license: true } }] };
       },
     },
     RERANK: "off",

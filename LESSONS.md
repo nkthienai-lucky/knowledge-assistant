@@ -248,3 +248,12 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 ## 2026-12-03 SUCCESS: provider chain with a per-corpus guard
 
 - Gemini answers openly licensed text in about 1.2 s of streaming; the copyrighted evaluation corpus is blocked from it in code, and the old provider remains the last fallback without its secrets being overwritten.
+
+## 2026-12-03 WARNING: whole-branch review found guarantees that rested on naming
+
+- What happened: an independent review before merge found that answering from vector metadata made stale vectors citable, that the licence guard depended only on the namespace name `corpus` (which the spec also used for the public corpus), that a production deploy would default to the copyrighted book, and that IPv6 rotation bypassed per-IP quotas. All four were fixed with tests.
+- Next time: when a data path stops consulting the source of truth, add the deletion path in the same change; put licence guarantees on the data and make the safe value the default.
+
+## 2026-12-03 FAILURE: a returned spy from `beforeEach` ran as the teardown hook
+
+- `beforeEach(() => vi.spyOn(...))` returns the spy, which vitest then calls after each test, here the real `fetch` with no URL. Use a block body.

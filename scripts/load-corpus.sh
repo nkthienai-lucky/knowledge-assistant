@@ -8,9 +8,9 @@
 #
 # Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (or a wrangler login).
 # Re-running is safe for D1 (d1.sql deletes and re-inserts the document).
-# Vectors are loaded with `vectorize upsert`, so reloads overwrite existing ids
-# (never run live yet). Vectors of chunks that no longer exist after a shorter
-# re-ingest are not removed.
+# Vectors are loaded with `vectorize upsert`, which overwrites existing ids. Before that,
+# vectors of chunks that D1 still lists for the same documents but the new file no longer
+# has (a shorter re-ingest) are deleted.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -33,6 +33,18 @@ for f in vectors.ndjson d1.sql; do
 done
 
 wrangler() { npx --yes wrangler@4 "$@"; }
+
+scripts_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+list=$(node "$scripts_dir/stale-ids.mjs" docs "$out_dir/vectors.ndjson" | sed "s/.*/'&'/" | paste -sd,)
+wrangler d1 execute "ka-${env_name}-db" --remote --json \
+  --command "SELECT id FROM chunks WHERE doc_id IN ($list)" >"$tmp/stored.json"
+node "$scripts_dir/stale-ids.mjs" stale "$out_dir/vectors.ndjson" "$tmp/stored.json" | sed '/^$/d' >"$tmp/stale"
+if [[ -s "$tmp/stale" ]]; then
+  echo "Deleting $(wc -l <"$tmp/stale") stale vectors ..."
+  xargs -n 100 sh -c 'npx --yes wrangler@4 vectorize delete-vectors "$0" --ids "$@"' "ka-${env_name}-vec" <"$tmp/stale"
+fi
 
 echo "Upserting vectors into ka-${env_name}-vec ..."
 wrangler vectorize upsert "ka-${env_name}-vec" --file "$out_dir/vectors.ndjson"

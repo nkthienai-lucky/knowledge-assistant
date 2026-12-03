@@ -4,6 +4,7 @@
   //   wrangler secret put LLM_BASE_URL --env staging
   //   wrangler secret put LLM_API_KEY --env staging
   //   wrangler secret put LLM_MODEL --env staging
+  //   wrangler secret put GEMINI_API_KEY --env staging   (optional)
   // Local dev: copy .dev.vars.example to .dev.vars (gitignored).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "knowledge-assistant",
@@ -57,6 +58,10 @@
         // quality (16/18 in scope, 6/6 abstain). Provisional until the M2 eval; any other value
         // keeps the reranker.
         "RERANK": "off",
+        // Staging also serves the copyrighted evaluation book ("corpus"), behind the token.
+        // A public environment must leave ALLOWED_CORPORA unset (public only).
+        "ALLOWED_CORPORA": "corpus,public",
+        "DEFAULT_CORPUS": "corpus",
         // Quotas for /api/ask. Staging allows the measurement scripts (one IP, many calls);
         // a public environment should leave these unset (defaults 6/min and 50/day per IP,
         // 800/day in total).
