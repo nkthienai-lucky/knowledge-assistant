@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
 import worker from "../src/index";
 import { ABSTAIN } from "../src/prompt";
+import { createSignedCookieHeader } from "../src/session";
 
 // Captured before any test fakes timers: vi.waitFor would advance fake time while polling.
 const realSetTimeout = globalThis.setTimeout;
@@ -491,9 +492,10 @@ describe("POST /api/ask", () => {
     });
 
     it("production rejects rerank and providers with 400", async () => {
-      const { env: e } = makeEnv({}, { ENVIRONMENT: "production" });
-      expect((await call(ask({ question: "q", rerank: false }), e)).status).toBe(400);
-      expect((await call(ask({ question: "q", providers: "fallback_only" }), e)).status).toBe(400);
+      const { env: e } = makeEnv({}, { ENVIRONMENT: "production", SESSION_SECRET: "prod-secret" });
+      const cookie = (await createSignedCookieHeader("11111111-1111-4111-8111-111111111111", "prod-secret", true)).split(";")[0];
+      expect((await call(ask({ question: "q", rerank: false }, { headers: { cookie } }), e)).status).toBe(400);
+      expect((await call(ask({ question: "q", providers: "fallback_only" }, { headers: { cookie } }), e)).status).toBe(400);
     });
 
     it("done carries model and version on staging only", async () => {
@@ -508,8 +510,12 @@ describe("POST /api/ask", () => {
         version: "ver-123",
       });
 
-      const { env: prodEnv } = makeEnv({ vectors: [{ id: "c0", score: 1 }] }, { ENVIRONMENT: "production", CF_VERSION_METADATA: { id: "ver-123" } });
-      const prodEvs = await events(await call(ask({ question: "q" }), prodEnv));
+      const { env: prodEnv } = makeEnv(
+        { vectors: [{ id: "c0", score: 1 }] },
+        { ENVIRONMENT: "production", SESSION_SECRET: "prod-secret", CF_VERSION_METADATA: { id: "ver-123" } },
+      );
+      const cookie = (await createSignedCookieHeader("11111111-1111-4111-8111-111111111111", "prod-secret", true)).split(";")[0];
+      const prodEvs = await events(await call(ask({ question: "q" }, { headers: { cookie } }), prodEnv));
       const prodDone = prodEvs.at(-1)?.data as Record<string, unknown>;
       expect(prodDone).toEqual({ abstained: false, cited: [1], answer: "ok [1]" });
       expect("model" in prodDone).toBe(false);

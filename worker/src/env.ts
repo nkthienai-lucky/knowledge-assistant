@@ -3,11 +3,19 @@ export interface Env {
   VEC: VectorizeIndex;
   DB: D1Database;
   CF_VERSION_METADATA?: { id: string; tag?: string };
+  ASSETS?: Fetcher;
+  VISION?: Fetcher;
   // Secrets (wrangler secret put / .dev.vars); never in wrangler.jsonc.
-  STAGING_TOKEN: string;
+  STAGING_TOKEN?: string;
+  SESSION_SECRET?: string;
   LLM_BASE_URL: string;
   LLM_API_KEY: string;
   LLM_MODEL: string;
+  VISION_INTERNAL_TOKEN?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  LANGFUSE_PUBLIC_KEY?: string;
+  LANGFUSE_SECRET_KEY?: string;
+  LANGFUSE_BASE_URL?: string;
   // Plain vars.
   RETRIEVAL_MODE: "v2a" | "v2b";
   ABSTAIN_MIN_SCORE: string;
@@ -23,7 +31,9 @@ export interface Env {
   ALLOWED_CORPORA?: string;
   /** Corpus used when the request names none (default: the first allowed one). */
   DEFAULT_CORPUS?: string;
-  /** /api/ask quotas (positive integers; defaults 6 per minute and 50 per day per IP, 800 per day in total). */
+  /** Public Turnstile site key exposed via /api/session config if set. */
+  TURNSTILE_SITE_KEY?: string;
+  /** /api/ask and /api/chat quotas (positive integers; defaults 6 per minute and 50 per day per IP, 800 per day in total). */
   ASK_PER_MINUTE?: string;
   ASK_PER_IP_DAY?: string;
   ASK_PER_DAY?: string;

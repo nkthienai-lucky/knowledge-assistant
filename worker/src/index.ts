@@ -1,11 +1,14 @@
 import { handleAsk } from "./ask";
 import { requireStagingToken } from "./auth";
+import { runCleanup } from "./cleanup";
 import { handleDiagLlm } from "./diag";
+import { handleDeleteDoc, handleListDocs, handleUploadDocs } from "./docs";
 import type { Env } from "./env";
 import { json } from "./http";
+import { handleCreateSession, readSessionId, requireSession } from "./session";
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, _ctx?: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(req.url);
 
     if (pathname === "/api/health" && req.method === "GET") {
@@ -13,14 +16,57 @@ export default {
     }
 
     if (pathname === "/api" || pathname.startsWith("/api/")) {
-      // Auth before routing: unknown paths return 401, not 404, without a token.
-      const denied = await requireStagingToken(req, env);
-      if (denied) return denied;
+      // Staging requires Bearer token on every /api/* route (except /api/health).
+      if (env.ENVIRONMENT === "staging") {
+        const denied = await requireStagingToken(req, env);
+        if (denied) return denied;
+      }
 
-      if (pathname === "/api/ask" && req.method === "POST") return handleAsk(req, env);
-      if (pathname === "/api/diag/llm" && req.method === "GET") return handleDiagLlm(env);
+      if (pathname === "/api/session" && req.method === "POST") {
+        return handleCreateSession(req, env);
+      }
+
+      if (pathname === "/api/docs" && req.method === "GET") {
+        const sid = await readSessionId(req, env);
+        return handleListDocs(env, sid);
+      }
+
+      if (pathname === "/api/docs/upload" && req.method === "POST") {
+        const s = await requireSession(req, env);
+        if (s instanceof Response) return s;
+        return handleUploadDocs(req, env, s.sessionId);
+      }
+
+      if (pathname.startsWith("/api/docs/") && req.method === "DELETE") {
+        const docId = decodeURIComponent(pathname.slice("/api/docs/".length));
+        if (!docId || docId.includes("/")) return json({ error: "not_found" }, 404);
+        const s = await requireSession(req, env);
+        if (s instanceof Response) return s;
+        return handleDeleteDoc(env, s.sessionId, docId);
+      }
+
+      if (pathname === "/api/ask" && req.method === "POST") {
+        if (env.ENVIRONMENT === "production") {
+          const s = await requireSession(req, env);
+          if (s instanceof Response) return s;
+        }
+        return handleAsk(req, env);
+      }
+
+      if (pathname === "/api/diag/llm" && req.method === "GET") {
+        return handleDiagLlm(env);
+      }
+
+      return json({ error: "not_found" }, 404);
     }
 
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(req);
+    }
     return json({ error: "not_found" }, 404);
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runCleanup(env));
   },
 } satisfies ExportedHandler<Env>;
