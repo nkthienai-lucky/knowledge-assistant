@@ -3,7 +3,7 @@
 Date: 2026-12-02
 Commits: Task 1 scaffold `917dafa` (chunker), Task 2 `ka-pdf` `1564d8e`, Task 3 `ka-ingest` `4163a0f`, Task 4 worker scaffold `9643baa`, Task 5 retrieval `0770dad`, Task 6 prompt/citations/LLM client `b45d2a8`, Task 7 `/api/ask` + `/api/diag/llm` `bb9a9f1`, Task 9 public demo corpus `d9bf2ce`, Task 8 phase A staging resources, deploy and corpus load `a449ca8`, phase B `7e6814b`, final M1 measurements with chunk text in Vectorize metadata and rerank cut (this file is committed together with it; see `git log -1`)
 
-## State: M1 functionally complete on staging; CPU median 10 ms with the reranker off (target < 10 ms: borderline, not met); reranker off is provisional
+## State: M1 functionally complete on staging; CPU median 8-9 ms with the reranker off (target < 10 ms: met in two runs, with a long tail); `/api/ask` has quotas; reranker off is provisional
 
 Staging (2026-12-02, Cloudflare account f83eb63fedf9218bc58e2a7aa159fa6a):
 
@@ -40,7 +40,23 @@ Reranker off experiment (2026-12-02, staging version 8c46e525, `RERANK=off` in `
 - With the reranker off, `score` is `1/(rank+1)`, so `ABSTAIN_MIN_SCORE` no longer filters anything meaningful (the top passage always scores 1); abstaining rests on the model returning the abstain sentence and on the citation check. Workers AI neurons per question drop to about 0.02 (embedding only), so Vectorize (about 960 questions/day) is the only binding free limit.
 - Switch back by removing `RERANK` (or any value other than `off`) and redeploying; no re-ingest is needed.
 
-A/B repeat of the dev smoke (reranker on vs off, 3 runs each) was started on 2026-12-02 and interrupted before any result was kept: no data, still to do. The interruption left staging on `RERANK=on` (version c7030b03); on 2026-12-03 the committed configuration was redeployed (version 0a14001e, `RERANK=off`), then checked with `/api/health` 200, `/api/diag/llm` reachable and one `/api/ask` ending in `done` with citations.
+Earlier attempt: A/B repeat of the dev smoke (reranker on vs off, 3 runs each) was started on 2026-12-02 and interrupted before any result was kept: no data, still to do. The interruption left staging on `RERANK=on` (version c7030b03); on 2026-12-03 the committed configuration was redeployed (version 0a14001e, `RERANK=off`), then checked with `/api/health` 200, `/api/diag/llm` reachable and one `/api/ask` ending in `done` with citations.
+
+Quotas and CPU after adding them (2026-12-03, staging, `RERANK=off`, quota limits 120/min and 2000/day per IP, 800/day total):
+
+- Quota code (`src/quota.ts`, migration `0002_usage.sql`, applied to staging D1): 147 Worker tests pass. Live check with a temporary `ASK_PER_MINUTE=3`: three calls in a minute that already had counted calls got `429 {"error":"rate_limited"}` with `retry-after: 60`; the two calls in the next minute got 200 with a `done` event; D1 per-minute counters matched. The committed limits were redeployed afterwards. A first attempt of that check returned curl code 000 on all five calls; cause unknown, not reproduced.
+- CPU, `measure-cpu.sh 60`: 60/60 HTTP 200, 60 events, min 4, median 8, p90 14, max 25 ms, 18 over 10 ms, outcomes all ok. `measure-cpu.sh 100`: 96/100 HTTP 200, only 59 events captured, median 9, p90 20, max 27, 26 of 59 over 10 ms; the 4 non-200 codes were not recorded (the script now prints them). Median is below 10 ms in both runs; about 30-45% of requests are still above it.
+- Wall time per phase (19 requests sampled from `/api/ask` diagnostic logs): `llmStreamMs` median 1846 (p90 2870), `retrieveMs` median 571 (p90 1035), total median 2766 (p90 3551, max 4729). The external LLM call is the latency bottleneck; `finalizeMs` reads 0 because Workers `performance.now()` only advances on I/O.
+
+A/B repeat of the dev smoke, reranker on vs off, 3 runs each (2026-12-03, `.superpowers/ab/`, untracked):
+
+| Run | rerank on: in scope / abstain | rerank off: in scope / abstain |
+|---|---|---|
+| 1 | 15/18, 6/6 (misses q19 q21 q33) | 16/18, 6/6 (q19 q33) |
+| 2 | 13/15 completed, 6/6 (misses q19 q21; q31 q33 q35 `fetch_failed` on the client, not counted) | 16/18, 6/6 (q19 q33) |
+| 3 | 16/18, 6/6 (q19 q33) | 16/18, 6/6 (q19 q33) |
+
+Wall time median: on 3.2-3.6 s, off 2.7-3.1 s. On the 24 dev questions the reranker shows no benefit (off is equal or better, and more stable). Caveats: 18 in-scope questions cannot resolve small differences; the quota code was deployed with the "off" phase only (it does not change retrieval); held-out was not touched. `RERANK=off` stays the staging setting; the M2 eval still decides.
 
 Stability and real free-tier usage (2026-12-02, after the final deploy a01ce1e7; `scripts/load-test.mjs <base> <total> <concurrency>`):
 

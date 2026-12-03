@@ -70,3 +70,7 @@ Tests use `wrangler.test.jsonc` (no `AI` binding, so no remote session); `wrangl
 ## Reranker switch
 
 `RERANK` (plain var, not a secret): `off` skips the Workers AI reranker; any other value or no value keeps it. Staging runs `off` (see `STATUS.md`: about 1-3 ms less CPU, same dev-smoke quality, provisional until the M2 eval). With it off, passage `score` is `1/(rank+1)` and `ABSTAIN_MIN_SCORE` has no practical effect.
+
+## Quotas on `/api/ask`
+
+Counted in D1 (table `usage`, migration `0002_usage.sql`) after the body is validated and before any AI work: per IP per minute (`ASK_PER_MINUTE`, default 6), per IP per UTC day (`ASK_PER_IP_DAY`, default 50) and all IPs per UTC day (`ASK_PER_DAY`, default 800, chosen to stay inside the Vectorize Free allocation). A refused call gets `429` with `{"error":"rate_limited"|"ip_daily_limit"|"daily_limit"}` and `Retry-After`; if the counters cannot be written the route fails closed with `503 {"error":"quota_unavailable"}`. Only a salted SHA-256 prefix of the IP is stored. Staging sets high per-IP limits so the measurement scripts work; a public environment should leave them unset. Apply the migration before deploying: `npx wrangler d1 migrations apply ka-<env>-db --env <env> --remote`.

@@ -12,5 +12,9 @@ export interface Env {
   ABSTAIN_MIN_SCORE: string;
   /** "off" skips the reranker (saves about 2 ms CPU and the rerank neurons); anything else keeps it. */
   RERANK?: string;
+  /** /api/ask quotas (positive integers; defaults 6 per minute and 50 per day per IP, 800 per day in total). */
+  ASK_PER_MINUTE?: string;
+  ASK_PER_IP_DAY?: string;
+  ASK_PER_DAY?: string;
   ENVIRONMENT: "staging" | "production";
 }

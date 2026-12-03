@@ -49,10 +49,12 @@ function makeEnv(fakes: Fakes = {}, overrides: Partial<Env> = {}) {
   };
   const DB = {
     prepare(s: string) {
-      if (fakes.dbThrows) throw new Error("D1 exploded");
-      sql.push(s);
+      // The quota counters keep working so dbThrows exercises retrieval.
+      if (fakes.dbThrows && !s.includes("usage")) throw new Error("D1 exploded");
+      if (!s.includes("usage")) sql.push(s);
       return env.DB.prepare(s);
     },
+    batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
   };
   return { env: { ...env, AI, VEC, DB, ...overrides } as unknown as Env, sql };
 }

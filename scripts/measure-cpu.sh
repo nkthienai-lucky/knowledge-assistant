@@ -55,12 +55,13 @@ fi
 tmp=$(mktemp -d)
 tail_pid=
 cleanup() {
-  [[ -n "$tail_pid" ]] && kill "$tail_pid" 2>/dev/null || true
+  [[ -n "$tail_pid" ]] && kill -- "-$tail_pid" 2>/dev/null || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
 
-(cd "$root/worker" && exec npx wrangler tail knowledge-assistant-staging --format json) \
+# setsid: the tail gets its own process group, so the group kill also reaches the node child.
+(cd "$root/worker" && exec setsid npx wrangler tail knowledge-assistant-staging --format json) \
   >"$tmp/tail.jsonl" 2>"$tmp/tail.err" &
 tail_pid=$!
 # `wrangler tail` prints no "connected" marker with --format json, so probe with
@@ -85,13 +86,13 @@ for ((i = 0; i < n; i++)); do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 -X POST \
     -H "Authorization: Bearer $token" -H 'content-type: application/json' \
     -d "$body" "$base/api/ask" || true)
-  [[ "$code" == 200 ]] && ok=$((ok + 1))
+  if [[ "$code" == 200 ]]; then ok=$((ok + 1)); else echo "request $((i + 1)): HTTP $code" >&2; fi
 done
 echo "sent $n requests, $ok returned HTTP 200"
 
 # Give the tail a moment to flush the last events.
 sleep 5
-kill "$tail_pid" 2>/dev/null || true
+kill -- "-$tail_pid" 2>/dev/null || true
 tail_pid=
 
 node -e '

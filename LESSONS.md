@@ -224,3 +224,13 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: the script switched staging with `wrangler deploy --var RERANK:on` and restored the committed config only at its last line; the session ended first, so staging ran `RERANK=on` until it was noticed. Its result files were also lost.
 - Next time: restore with `trap ... EXIT` at the top of any script that changes a deployed setting, write results into a durable directory, and check `wrangler versions view <latest>` after any interrupted experiment.
+
+## 2026-12-03 SUCCESS: D1 quotas on /api/ask, verified live
+
+- One D1 batch (one subrequest) counts per-IP minute, per-IP day and global day limits, and a call rejected earlier does not consume later budgets. CPU median stayed 8-9 ms in two runs.
+- Next time: verify rate limits on the deployed runtime with a temporary low limit and a trap that restores the committed config.
+
+## 2026-12-03 FAILURE: `measure-cpu.sh` leaked the `wrangler tail` node child, and `pkill -f` killed the tool shell twice
+
+- What happened: killing the `npx` pid left the node child tailing forever (this was the source of the earlier "tail never connected"). `pkill -f "[w]rangler tail"` still matched the shell when the same command contained that text in a heredoc.
+- Fix: run the tail under `setsid` and kill the process group; verified no leftover after a run. To clean up by hand, select PIDs with `ps ... | awk` on the executable name.

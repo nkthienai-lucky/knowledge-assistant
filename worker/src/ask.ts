@@ -4,6 +4,7 @@ import { json } from "./http";
 import { LlmError, streamChat } from "./llm";
 import { llmConfig } from "./llm-config";
 import { ABSTAIN, buildMessages } from "./prompt";
+import { checkQuota } from "./quota";
 import { retrieve, type Passage } from "./retrieval";
 import { sseResponse, type SseSink } from "./sse";
 
@@ -172,6 +173,21 @@ async function answer(env: Env, { question, mode }: AskRequest, sink: SseSink): 
   }
 }
 
+/** Counts the question against the quotas before any AI work; fails closed. */
+async function refuseOverQuota(env: Env, req: Request): Promise<Response | null> {
+  let result;
+  try {
+    result = await checkQuota(env, req);
+  } catch {
+    console.error(JSON.stringify({ route: "/api/ask", code: "quota_unavailable" }));
+    return json({ error: "quota_unavailable" }, 503);
+  }
+  if (result === "ok") return null;
+  const res = json({ error: result }, 429);
+  res.headers.set("retry-after", result === "rate_limited" ? "60" : "3600");
+  return res;
+}
+
 /**
  * POST /api/ask. Invalid bodies get 400 JSON; everything after validation is reported in
  * the SSE stream (`sources`, `token`*, `ping`*, then `done` or `error`).
@@ -179,6 +195,8 @@ async function answer(env: Env, { question, mode }: AskRequest, sink: SseSink): 
 export async function handleAsk(req: Request, env: Env): Promise<Response> {
   const parsed = await parseBody(req, env);
   if (parsed instanceof Response) return parsed;
+  const refused = await refuseOverQuota(env, req);
+  if (refused) return refused;
   return sseResponse(async (sink) => {
     try {
       await answer(env, parsed, sink);
