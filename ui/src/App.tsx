@@ -39,16 +39,66 @@ function isRetryableInvoiceError(err: unknown): boolean {
   return /vision_unreachable|\b502\b|\b504\b|Failed to fetch/i.test(err.message);
 }
 
+type SavedChatState = {
+  conversationId?: string;
+  scope: "all" | "public" | "session";
+  turns: ChatTurn[];
+  activeSources: SourceCitation[];
+  activeCitationN: number | null;
+};
+
+const STORAGE_KEY = "ka_chat_state_v1";
+
+function loadSavedChat(): SavedChatState | null {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedChatState>;
+    const scope = parsed.scope === "public" || parsed.scope === "session" ? parsed.scope : "all";
+    const turns = Array.isArray(parsed.turns)
+      ? parsed.turns.filter((t) => t && (t.role === "user" || t.content)).slice(-40)
+      : [];
+    const activeSources = Array.isArray(parsed.activeSources) ? parsed.activeSources : [];
+    const activeCitationN = typeof parsed.activeCitationN === "number" ? parsed.activeCitationN : null;
+    return {
+      conversationId: typeof parsed.conversationId === "string" ? parsed.conversationId : undefined,
+      scope,
+      turns,
+      activeSources,
+      activeCitationN,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveChatState(state: SavedChatState): void {
+  try {
+    const cleanedTurns = state.turns.filter((t) => t.role === "user" || t.content).slice(-40);
+    if (cleanedTurns.length === 0 && !state.conversationId && state.scope === "all") {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...state, turns: cleanedTurns }),
+    );
+  } catch {
+    // Ignore storage quota / private mode restrictions.
+  }
+}
+
 type AppProps = {
   parsePdf?: typeof parsePdfInBrowser;
   invoiceRetryDelayMs?: number;
 };
 
 export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }: AppProps) {
+  const [savedInit] = useState<SavedChatState | null>(() => loadSavedChat());
   const [docs, setDocs] = useState<DocItem[]>([]);
-  const [scope, setScope] = useState<"all" | "public" | "session">("all");
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const [conversationId, setConversationId] = useState<string | undefined>();
+  const [scope, setScope] = useState<"all" | "public" | "session">(savedInit?.scope ?? "all");
+  const [turns, setTurns] = useState<ChatTurn[]>(savedInit?.turns ?? []);
+  const [conversationId, setConversationId] = useState<string | undefined>(savedInit?.conversationId);
   const [busy, setBusy] = useState(false);
 
   const [uploadState, setUploadState] = useState<string | null>(null);
@@ -57,20 +107,28 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
   const [invoiceBusy, setInvoiceBusy] = useState(false);
   const [invoiceStatus, setInvoiceStatus] = useState<string | null>(null);
   const [invoiceError, setInvoiceError] = useState<string | null>(null);
+  const [invoicePending, setInvoicePending] = useState<{ fileName: string; previewUrl?: string } | null>(null);
   const [invoiceAttached, setInvoiceAttached] = useState<{
     fileName: string;
+    previewUrl?: string;
     structured: Record<string, unknown>;
   } | null>(null);
 
-  const [activeSources, setActiveSources] = useState<SourceCitation[]>([]);
-  const [activeCitationN, setActiveCitationN] = useState<number | null>(null);
+  const [activeSources, setActiveSources] = useState<SourceCitation[]>(savedInit?.activeSources ?? []);
+  const [activeCitationN, setActiveCitationN] = useState<number | null>(savedInit?.activeCitationN ?? null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(
+    Boolean(
+      savedInit?.activeSources?.length &&
+        (typeof window === "undefined" || window.innerWidth > 980),
+    ),
+  );
 
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [stats, setStats] = useState<StatsPayload | null>(null);
   const sourcesRef = useRef<HTMLElement | null>(null);
+  const invoiceUrlRef = useRef<string | null>(null);
   const showAdmin =
     typeof window !== "undefined" &&
     (new URLSearchParams(window.location.search).has("admin") ||
@@ -164,9 +222,31 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
     }
   };
 
+  const revokeInvoiceUrl = useCallback(() => {
+    if (invoiceUrlRef.current && typeof URL.revokeObjectURL === "function") {
+      URL.revokeObjectURL(invoiceUrlRef.current);
+      invoiceUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => revokeInvoiceUrl();
+  }, [revokeInvoiceUrl]);
+
+  useEffect(() => {
+    if (busy) return;
+    saveChatState({ conversationId, scope, turns, activeSources, activeCitationN });
+  }, [busy, conversationId, scope, turns, activeSources, activeCitationN]);
+
   const handleAttachInvoice = async (file: File) => {
+    revokeInvoiceUrl();
+    const previewUrl = typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : undefined;
+    if (previewUrl) invoiceUrlRef.current = previewUrl;
+
     setInvoiceBusy(true);
     setInvoiceError(null);
+    setInvoiceAttached(null);
+    setInvoicePending({ fileName: file.name, previewUrl });
     setInvoiceStatus("Đang đọc ảnh hoá đơn (có thể mất 15–30 giây ở lần đầu)...");
     try {
       const b64 = await fileToBase64(file);
@@ -182,9 +262,12 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
         res = await analyzeInvoice(b64, "invoice_v1");
       }
       const structured = (res.structured as Record<string, unknown>) ?? res;
-      setInvoiceAttached({ fileName: file.name, structured });
+      setInvoiceAttached({ fileName: file.name, previewUrl, structured });
+      setInvoicePending(null);
       setInvoiceStatus(null);
     } catch (e) {
+      revokeInvoiceUrl();
+      setInvoicePending(null);
       setInvoiceStatus(null);
       setInvoiceError(
         e instanceof Error
@@ -196,8 +279,20 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
     }
   };
 
+  const handleClearInvoice = useCallback(() => {
+    revokeInvoiceUrl();
+    setInvoiceAttached(null);
+    setInvoicePending(null);
+  }, [revokeInvoiceUrl]);
+
   const handleNewChat = useCallback(() => {
     if (busy) return;
+    revokeInvoiceUrl();
+    try {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     setTurns([]);
     setConversationId(undefined);
     setActiveSources([]);
@@ -205,15 +300,18 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
     setSourcesOpen(false);
     setSidebarOpen(false);
     setInvoiceAttached(null);
+    setInvoicePending(null);
     setInvoiceStatus(null);
     setInvoiceError(null);
-  }, [busy]);
+  }, [busy, revokeInvoiceUrl]);
 
   const handleSend = async (question: string) => {
     const userId = crypto.randomUUID();
     const assistantId = crypto.randomUUID();
     const attached = invoiceAttached;
+    revokeInvoiceUrl();
     setInvoiceAttached(null);
+    setInvoicePending(null);
     setBusy(true);
     setTurns((prev) => [
       ...prev,
@@ -383,13 +481,14 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
         <ChatPanel
           turns={turns}
           busy={busy}
+          invoicePending={invoicePending}
           invoiceAttached={invoiceAttached}
           invoiceBusy={invoiceBusy}
           invoiceStatus={invoiceStatus}
           invoiceError={invoiceError}
           onWarmupInvoice={() => void warmupInvoice()}
           onAttachInvoice={handleAttachInvoice}
-          onClearInvoice={() => setInvoiceAttached(null)}
+          onClearInvoice={handleClearInvoice}
           onSend={handleSend}
           onSelectCitation={(sources, n) => {
             setSidebarOpen(false);

@@ -20,10 +20,17 @@ export type ChatTurn = {
   abstained?: boolean;
 };
 
+type InvoiceAttachment = {
+  fileName: string;
+  previewUrl?: string;
+  structured: Record<string, unknown>;
+};
+
 type Props = {
   turns: ChatTurn[];
   busy: boolean;
-  invoiceAttached: { fileName: string; structured: Record<string, unknown> } | null;
+  invoicePending: { fileName: string; previewUrl?: string } | null;
+  invoiceAttached: InvoiceAttachment | null;
   invoiceBusy: boolean;
   invoiceStatus: string | null;
   invoiceError: string | null;
@@ -34,6 +41,22 @@ type Props = {
   onSelectCitation: (sources: SourceCitation[], n: number) => void;
   onFeedback: (turnId: string, traceId: string, rating: "up" | "down") => Promise<void>;
 };
+
+function formatInvoiceSummary(structured: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (typeof structured.supplier_name === "string" && structured.supplier_name.trim()) {
+    parts.push(structured.supplier_name.trim());
+  }
+  if (typeof structured.total_amount === "number" && Number.isFinite(structured.total_amount)) {
+    const formatted = new Intl.NumberFormat("vi-VN").format(structured.total_amount);
+    const cur = typeof structured.currency === "string" && structured.currency ? structured.currency : "VNĐ";
+    parts.push(`${formatted} ${cur}`);
+  }
+  if (typeof structured.issue_date === "string" && structured.issue_date.trim()) {
+    parts.push(structured.issue_date.trim());
+  }
+  return parts.join(" · ") || "Đã đọc xong dữ liệu hoá đơn";
+}
 
 const QUICK_PROMPTS = [
   {
@@ -220,6 +243,7 @@ function formatToolLabel(tool: ToolEvent): string {
 export function ChatPanel({
   turns,
   busy,
+  invoicePending,
   invoiceAttached,
   invoiceBusy,
   invoiceStatus,
@@ -407,7 +431,19 @@ export function ChatPanel({
 
       <form className="composer-wrap" onSubmit={submit}>
         <div className="composer-box">
-          {invoiceStatus && (
+          {invoiceBusy && invoicePending && (
+            <div className="invoice-preview-card loading" role="status">
+              {invoicePending.previewUrl && (
+                <img src={invoicePending.previewUrl} alt={invoicePending.fileName} className="invoice-thumb" />
+              )}
+              <div className="invoice-preview-info">
+                <div className="invoice-preview-title">{invoicePending.fileName}</div>
+                <div className="invoice-preview-meta">{invoiceStatus ?? "Đang đọc ảnh hoá đơn..."}</div>
+                <div className="invoice-loading-bar" aria-hidden="true" />
+              </div>
+            </div>
+          )}
+          {!invoiceBusy && invoiceStatus && (
             <p className="status-ok composer-note" role="status">
               {invoiceStatus}
             </p>
@@ -418,9 +454,15 @@ export function ChatPanel({
             </p>
           )}
           {invoiceAttached && (
-            <div className="attached-pill">
-              <span>Hoá đơn đã trích: {invoiceAttached.fileName}</span>
-              <button type="button" aria-label="Bỏ đính kèm hoá đơn" onClick={onClearInvoice}>
+            <div className="invoice-preview-card">
+              {invoiceAttached.previewUrl && (
+                <img src={invoiceAttached.previewUrl} alt={invoiceAttached.fileName} className="invoice-thumb" />
+              )}
+              <div className="invoice-preview-info">
+                <div className="invoice-preview-title">Hoá đơn đã trích: {invoiceAttached.fileName}</div>
+                <div className="invoice-preview-meta">{formatInvoiceSummary(invoiceAttached.structured)}</div>
+              </div>
+              <button type="button" className="invoice-clear-btn" aria-label="Bỏ đính kèm hoá đơn" onClick={onClearInvoice}>
                 ×
               </button>
             </div>

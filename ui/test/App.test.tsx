@@ -18,6 +18,7 @@ function sseStream(events: { event: string; data: unknown }[]) {
 
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -78,7 +79,7 @@ describe("Knowledge Assistant UI", () => {
       return new Response("{}", { status: 200 });
     });
 
-    const { container } = render(<App />);
+    const { container, unmount } = render(<App />);
     const fullText = container.textContent ?? "";
     expect(fullText).toContain("Trợ lý Tài liệu");
     expect(fullText).not.toMatch(/ka-wasm|Cloudflare Workers|Free tier|search_documents|Agent 3 tool/i);
@@ -115,6 +116,14 @@ describe("Knowledge Assistant UI", () => {
         "/api/feedback",
         expect.objectContaining({ method: "POST" }),
       );
+    });
+
+    // Simulate page reload (F5) via unmount + fresh mount
+    unmount();
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("Mục tiêu là gì?")).toBeTruthy();
+      expect(screen.getByText("Mục một")).toBeTruthy();
     });
 
     fireEvent.click(screen.getByText("Cuộc trò chuyện mới"));
@@ -155,6 +164,7 @@ describe("Knowledge Assistant UI", () => {
     await waitFor(() => {
       expect(invoiceAttempts).toBe(2);
       expect(screen.getByText(/Hoá đơn đã trích: bill\.png/)).toBeTruthy();
+      expect(screen.getByText(/Cửa hàng ABC · 120\.000 VNĐ/)).toBeTruthy();
     });
   });
 });

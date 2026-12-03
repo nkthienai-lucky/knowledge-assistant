@@ -26,6 +26,7 @@ export type ToolCompletionResult = {
   content: string;
   toolCalls: ToolCall[];
   finishReason: string | null;
+  streamed?: boolean;
 };
 
 export type LlmErrorCode = "timeout" | `http_${number}` | "stream_cut";
@@ -208,8 +209,65 @@ export async function* streamChat(
   }
 }
 
+type ToolJsonBody = {
+  error?: unknown;
+  choices?: {
+    message?: {
+      content?: unknown;
+      tool_calls?: { id?: unknown; type?: unknown; function?: { name?: unknown; arguments?: unknown } }[];
+    };
+    finish_reason?: unknown;
+  }[];
+};
+
+type ToolStreamFrame = {
+  error?: unknown;
+  choices?: {
+    delta?: {
+      content?: unknown;
+      tool_calls?: {
+        index?: unknown;
+        id?: unknown;
+        function?: { name?: unknown; arguments?: unknown };
+      }[];
+    };
+    finish_reason?: unknown;
+  }[];
+};
+
+function parseToolJsonBody(body: ToolJsonBody | null): ToolCompletionResult {
+  if (!body || body.error != null || !Array.isArray(body.choices) || body.choices.length === 0) {
+    throw new LlmError("stream_cut");
+  }
+  const choice = body.choices[0];
+  const msg = choice.message;
+  const content = typeof msg?.content === "string" ? msg.content : "";
+  const toolCalls: ToolCall[] = [];
+  if (Array.isArray(msg?.tool_calls)) {
+    for (const tc of msg.tool_calls) {
+      if (
+        typeof tc?.id === "string" &&
+        typeof tc?.function?.name === "string" &&
+        typeof tc?.function?.arguments === "string"
+      ) {
+        toolCalls.push({
+          id: tc.id,
+          type: "function",
+          function: { name: tc.function.name, arguments: tc.function.arguments },
+        });
+      }
+    }
+  }
+  return {
+    content,
+    toolCalls,
+    finishReason: typeof choice.finish_reason === "string" ? choice.finish_reason : null,
+    streamed: false,
+  };
+}
+
 /**
- * Non-streaming chat completion with optional OpenAI-compatible `tools`.
+ * OpenAI-compatible chat completion with optional `tools` and incremental token streaming.
  * Uses the same timeout, redirect: "error", and redacted LlmError guarantees as streamChat.
  */
 export async function chatWithTools(
@@ -217,89 +275,178 @@ export async function chatWithTools(
   messages: readonly AgentMessage[],
   tools: readonly ToolDefinition[],
   signal?: AbortSignal,
+  onToken?: (t: string) => void,
 ): Promise<ToolCompletionResult> {
   signal?.throwIfAborted();
   const ctrl = new AbortController();
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    ctrl.abort();
-  }, cfg.timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const disarm = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+  const arm = () => {
+    disarm();
+    timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, cfg.timeoutMs);
+  };
   const onCallerAbort = () => ctrl.abort();
   signal?.addEventListener("abort", onCallerAbort, { once: true });
 
+  const aborted = new Promise<never>((_, reject) => {
+    ctrl.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  });
+  aborted.catch(() => {});
+
+  const fail = (): never => {
+    if (timedOut) throw new LlmError("timeout");
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    throw new LlmError("stream_cut");
+  };
+
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const wantStream = Boolean(onToken);
+
   try {
+    arm();
     let res: Response;
     try {
-      res = await globalThis.fetch(`${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${cfg.apiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model: cfg.model,
-          messages,
-          tools: tools.length > 0 ? tools : undefined,
-          tool_choice: tools.length > 0 ? "auto" : undefined,
-          stream: false,
-          max_tokens: MAX_TOKENS,
+      res = await Promise.race([
+        globalThis.fetch(`${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${cfg.apiKey}`,
+            "content-type": "application/json",
+            accept: wantStream ? "text/event-stream, application/json" : "application/json",
+          },
+          body: JSON.stringify({
+            model: cfg.model,
+            messages,
+            tools: tools.length > 0 ? tools : undefined,
+            tool_choice: tools.length > 0 ? "auto" : undefined,
+            stream: wantStream,
+            max_tokens: MAX_TOKENS,
+          }),
+          signal: ctrl.signal,
+          redirect: "error",
         }),
-        signal: ctrl.signal,
-        redirect: "error",
-      });
+        aborted,
+      ]);
     } catch {
-      if (timedOut) throw new LlmError("timeout");
-      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-      throw new LlmError("stream_cut");
+      return fail();
     }
 
     if (!res.ok) {
+      disarm();
       void res.body?.cancel().catch(() => {});
       throw new LlmError(`http_${res.status}`);
     }
 
-    const body = (await res.json().catch(() => null)) as {
-      error?: unknown;
-      choices?: {
-        message?: {
-          content?: unknown;
-          tool_calls?: { id?: unknown; type?: unknown; function?: { name?: unknown; arguments?: unknown } }[];
-        };
-        finish_reason?: unknown;
-      }[];
-    } | null;
-
-    if (!body || body.error != null || !Array.isArray(body.choices) || body.choices.length === 0) {
-      throw new LlmError("stream_cut");
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (!wantStream || !contentType.includes("text/event-stream")) {
+      disarm();
+      arm();
+      let body: ToolJsonBody | null = null;
+      try {
+        body = (await Promise.race([res.json().catch(() => null), aborted])) as ToolJsonBody | null;
+      } catch {
+        return fail();
+      } finally {
+        disarm();
+      }
+      return parseToolJsonBody(body);
     }
-    const choice = body.choices[0];
-    const msg = choice.message;
-    const content = typeof msg?.content === "string" ? msg.content : "";
-    const toolCalls: ToolCall[] = [];
-    if (Array.isArray(msg?.tool_calls)) {
-      for (const tc of msg.tool_calls) {
-        if (
-          typeof tc?.id === "string" &&
-          typeof tc?.function?.name === "string" &&
-          typeof tc?.function?.arguments === "string"
-        ) {
-          toolCalls.push({
-            id: tc.id,
-            type: "function",
-            function: { name: tc.function.name, arguments: tc.function.arguments },
+
+    if (!res.body) throw new LlmError("stream_cut");
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const parser = new SseParser();
+    let content = "";
+    let streamed = false;
+    let finishReason: string | null = null;
+    const tcAccum = new Map<number, { id: string; name: string; arguments: string }>();
+    let first = true;
+
+    for (;;) {
+      if (!first) arm();
+      first = false;
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await Promise.race([reader.read(), aborted]);
+      } catch {
+        return fail();
+      } finally {
+        disarm();
+      }
+      const events = chunk.done
+        ? [...parser.feed(decoder.decode()), ...parser.end()]
+        : parser.feed(decoder.decode(chunk.value, { stream: true }));
+
+      for (const data of events) {
+        if (data.trim() === "[DONE]") {
+          const toolCalls: ToolCall[] = [];
+          for (const entry of tcAccum.values()) {
+            if (entry.id && entry.name) {
+              toolCalls.push({
+                id: entry.id,
+                type: "function",
+                function: { name: entry.name, arguments: entry.arguments },
+              });
+            }
+          }
+          return { content, toolCalls, finishReason, streamed };
+        }
+        let frame: ToolStreamFrame;
+        try {
+          frame = JSON.parse(data) as ToolStreamFrame;
+          if (frame.error != null) throw new Error("error frame");
+        } catch {
+          throw new LlmError("stream_cut");
+        }
+        const choice = frame.choices?.[0];
+        if (!choice) continue;
+        if (typeof choice.finish_reason === "string") finishReason = choice.finish_reason;
+        const delta = choice.delta;
+        if (delta && typeof delta.content === "string" && delta.content !== "") {
+          content += delta.content;
+          streamed = true;
+          onToken?.(delta.content);
+        }
+        if (delta && Array.isArray(delta.tool_calls)) {
+          delta.tool_calls.forEach((tc, i) => {
+            const idx = typeof tc?.index === "number" ? tc.index : i;
+            const cur = tcAccum.get(idx) ?? { id: "", name: "", arguments: "" };
+            if (typeof tc?.id === "string") cur.id += tc.id;
+            if (typeof tc?.function?.name === "string") cur.name += tc.function.name;
+            if (typeof tc?.function?.arguments === "string") cur.arguments += tc.function.arguments;
+            tcAccum.set(idx, cur);
           });
         }
       }
+
+      if (chunk.done) {
+        if (finishReason !== null) {
+          const toolCalls: ToolCall[] = [];
+          for (const entry of tcAccum.values()) {
+            if (entry.id && entry.name) {
+              toolCalls.push({
+                id: entry.id,
+                type: "function",
+                function: { name: entry.name, arguments: entry.arguments },
+              });
+            }
+          }
+          return { content, toolCalls, finishReason, streamed };
+        }
+        throw new LlmError("stream_cut");
+      }
     }
-    return {
-      content,
-      toolCalls,
-      finishReason: typeof choice.finish_reason === "string" ? choice.finish_reason : null,
-    };
   } finally {
-    clearTimeout(timer);
+    disarm();
     signal?.removeEventListener("abort", onCallerAbort);
     ctrl.abort();
+    void reader?.cancel().catch(() => {});
   }
 }

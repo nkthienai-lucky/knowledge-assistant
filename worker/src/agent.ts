@@ -181,12 +181,33 @@ export async function runAgent(env: Env, input: AgentInput, sink: SseSink): Prom
     const isLastStep = step === MAX_AGENT_STEPS - 1;
     let finalAnswerText = "";
     let truncated = false;
+    let sourcesEmitted = false;
+    let streamedDirect = false;
+
+    const emitSources = () => {
+      if (sourcesEmitted) return;
+      sourcesEmitted = true;
+      sink.send(
+        "sources",
+        lastPassages.map((p, i) => ({
+          n: i + 1,
+          chunkId: p.chunkId,
+          docId: p.docId,
+          pageStart: p.pageStart,
+          pageEnd: p.pageEnd,
+          excerpt: safeExcerpt(p.text),
+        })),
+      );
+    };
 
     if (!isLastStep) {
       const llmStart = performance.now();
       let res;
       try {
-        res = await chatWithToolsChain(chain, messages, AGENT_TOOLS, sink.signal, onProvider);
+        res = await chatWithToolsChain(chain, messages, AGENT_TOOLS, sink.signal, onProvider, (t) => {
+          if (searchCalled && lastPassages.length > 0) emitSources();
+          sink.send("token", { t });
+        });
         llmMs += Math.round(performance.now() - llmStart);
       } catch (e) {
         llmMs += Math.round(performance.now() - llmStart);
@@ -282,6 +303,7 @@ export async function runAgent(env: Env, input: AgentInput, sink: SseSink): Prom
       // Final answer returned directly by chatWithToolsChain.
       finalAnswerText = res.content;
       truncated = res.finishReason === "length";
+      streamedDirect = res.streamed === true;
     } else {
       // Final step: stream tokens directly.
       const llmStart = performance.now();
@@ -296,17 +318,7 @@ export async function runAgent(env: Env, input: AgentInput, sink: SseSink): Prom
           onProvider,
         )) {
           if (finalAnswerText === "" && searchCalled && lastPassages.length > 0) {
-            sink.send(
-              "sources",
-              lastPassages.map((p, i) => ({
-                n: i + 1,
-                chunkId: p.chunkId,
-                docId: p.docId,
-                pageStart: p.pageStart,
-                pageEnd: p.pageEnd,
-                excerpt: safeExcerpt(p.text),
-              })),
-            );
+            emitSources();
           }
           finalAnswerText += t;
           sink.send("token", { t });
@@ -323,23 +335,15 @@ export async function runAgent(env: Env, input: AgentInput, sink: SseSink): Prom
       }
     }
 
-    // Emit sources & tokens if we came from the non-streaming fast path.
+    // Emit sources & tokens if we came from a non-streaming response path.
     if (!isLastStep) {
-      if (searchCalled) {
-        sink.send(
-          "sources",
-          lastPassages.map((p, i) => ({
-            n: i + 1,
-            chunkId: p.chunkId,
-            docId: p.docId,
-            pageStart: p.pageStart,
-            pageEnd: p.pageEnd,
-            excerpt: safeExcerpt(p.text),
-          })),
-        );
+      if (searchCalled && !sourcesEmitted) {
+        emitSources();
       }
-      emitTextTokens(finalAnswerText, sink);
-    } else if (searchCalled && lastPassages.length === 0) {
+      if (!streamedDirect) {
+        emitTextTokens(finalAnswerText, sink);
+      }
+    } else if (searchCalled && lastPassages.length === 0 && !sourcesEmitted) {
       sink.send("sources", []);
     }
 

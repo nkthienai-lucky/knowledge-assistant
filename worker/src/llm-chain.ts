@@ -75,13 +75,26 @@ export async function chatWithToolsChain(
   tools: readonly ToolDefinition[],
   signal?: AbortSignal,
   onProvider?: (model: string) => void,
+  onToken?: (t: string) => void,
 ): Promise<ToolCompletionResult> {
   for (let i = 0; i < chain.length; i += 1) {
+    let sent = false;
     onProvider?.(chain[i].model);
     try {
-      return await chatWithTools(chain[i], messages, tools, signal);
+      return await chatWithTools(
+        chain[i],
+        messages,
+        tools,
+        signal,
+        onToken
+          ? (t) => {
+              sent = true;
+              onToken(t);
+            }
+          : undefined,
+      );
     } catch (e) {
-      if (signal?.aborted || !(e instanceof LlmError) || i === chain.length - 1) throw e;
+      if (sent || signal?.aborted || !(e instanceof LlmError) || i === chain.length - 1) throw e;
       console.warn(JSON.stringify({ route: "/api/chat", fallbackFrom: chain[i].model, code: e.code }));
     }
   }

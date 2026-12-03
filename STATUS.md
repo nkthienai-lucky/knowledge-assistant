@@ -4,8 +4,8 @@ Date: 2026-12-03 (see `git log -1` for latest commit)
 
 ## State: Production live on Cloudflare Workers Free (M1–M4 implemented and verified)
 
-- **Production URL:** https://knowledge-assistant.khackho01125.workers.dev (Version ID `d6b01dbd-5d8a-46f2-826b-c360a2a9cf5e`, `placement: gcp:asia-southeast1`, cron `0 */6 * * *`)
-- **Staging URL:** https://knowledge-assistant-staging.khackho01125.workers.dev (Version ID `a1d470be-74bd-4410-bfaf-b647f08c22f8`)
+- **Production URL:** https://knowledge-assistant.khackho01125.workers.dev (Version ID `9b208db3-77c3-46c7-8ae2-77b1ee93be4c`, `placement: gcp:asia-southeast1`, cron `0 */6 * * *`)
+- **Staging URL:** https://knowledge-assistant-staging.khackho01125.workers.dev (Version ID `d87ea2be-a5a3-4dab-9800-86c053e88dee`)
 - **Cloudflare resources (production):**
   - D1 `ka-prod-db` (`269a5855-377c-4e20-b859-1913cd39deb1`, APAC), migrations `0001`–`0004` applied.
   - Vectorize `ka-prod-vec` (1024 dims, cosine), `108` vectors loaded from the two CC BY 4.0 Vietnamese PDFs (`corpus/README.md`, namespace `public`, `open_license: true`).
@@ -16,9 +16,9 @@ Date: 2026-12-03 (see `git log -1` for latest commit)
 
 ## Artifact Sizes
 
-- Worker bundle (`wrangler deploy --env production`): `86.63 KiB` raw / `22.12 KiB` gzip (Workers Free limit: 3 MiB), startup `1 ms`.
+- Worker bundle (`wrangler deploy --env production`): `90.92 KiB` raw / `22.65 KiB` gzip (Workers Free limit: 3 MiB), startup `1 ms`.
 - Client PDF parser (`ui/src/wasm/ka_wasm_bg.wasm`, after `wasm-opt -Oz`): `1.9 MB` raw / `793,051` bytes (`774.5 KiB`) gzip; Vite bundle `dist/assets/ka_wasm_bg-*.wasm`: `1,888.29 kB` (`811.26 kB` gzip).
-- UI JS (`dist/assets/index-*.js`): `250.61 kB` (`78.72 kB` gzip); CSS `15.09 kB` (`3.75 kB` gzip); HTML `0.70 kB`.
+- UI JS (`dist/assets/index-*.js`): `253.46 kB` (`79.55 kB` gzip); CSS `16.00 kB` (`3.94 kB` gzip); HTML `0.70 kB`.
 
 ## Evaluation Results (M2a Dev & M4 Held-Out)
 
@@ -47,11 +47,13 @@ Decision: `RERANK=off` locked for production and staging (`Cited Page Hit` 16/18
   - Concurrent load (`scripts/load-test.mjs ... 20 10` on staging): 24/24 (prior run) and 20/20 HTTP `200`, 20 `done`, 0 errors, wall `9,024 ms`, `p50 3,094 ms`, `p95 6,948 ms`, `max 6,948 ms`.
   - Editorial UI/UX redesign & 7-step live walkthrough (`d6b01dbd`): loaded `Be Vietnam Pro` typography, moved privacy notice into a compact sidebar footer card, replaced boxed chat bubbles with borderless editorial turns + block Markdown (`h4`/`ul`/`ol`/`li`/`strong`) + contextual collapsible citations rail (`has-sources`), added 3 welcome prompt cards and unified floating `<textarea>` composer, added mobile slide-over drawers + single-line `+ Mới` header on `<= 980px`, and fixed `SourcesPanel` close-button CSS grid wrapping on Desktop. Verified live across all 7 end-user steps (`Q1 8.26s`, `Q2 9.90s`, out-of-scope `0.90s`, scanned PDF blocked `0.84s`, private PDF upload `1.87s` + scoped Q&A `6.89s`, invoice OCR `33.02s` + VAT chain `7.26s`, Mobile calc `3.41s`, `0` console errors, `0` horizontal overflow).
 
+  - Final UX polish (`9b208db3` prod / `d87ea2be` staging): added true incremental SSE token & tool-call streaming in `chatWithTools` (`llm.ts`, `llm-chain.ts`, `agent.ts`), `F5` sessionStorage chat/citations restore (`App.tsx`), and composer invoice thumbnail + extracted summary card (`ChatPanel.tsx`). Verified live on Staging SSE (`/api/chat` Gemini `firstTokenMs=4115ms -> doneMs=5995ms` across `104` token events; fallback `jpt/gpt-5.6-luna` `firstTokenMs=4176ms -> doneMs=4736ms` across `30` token events) and on Production Playwright (`F5` restore/clear pass, real `receipt-05.png` `.invoice-preview-card` thumbnail + `CỬA HÀNG TRÁI CÂY VƯỜN NHÀ · 599.500 VND · 2026-02-07`, `0` console errors, `0` horizontal overflow).
+
 ## Verified Test Suites
 
 - Rust workspace (`cargo test --workspace`, `clippy -D warnings`, `cargo fmt --check`): **45 passed**, 1 ignored (`real_book`).
-- Worker (`cd worker && npm test`): **187 passed** (20 files).
-- Web UI (`cd ui && npm test && npm run build`): **2 passed**, clean Vite production build.
+- Worker (`cd worker && npm test && npx tsc --noEmit`): **188 passed** (20 files), clean typecheck.
+- Web UI (`cd ui && npm test && npm run build`): **2 passed**, clean Vite production build (`1.06 s`).
 - Eval harness (`cd eval && ../docs-qa/.venv/bin/python -m pytest -q`): **18 passed**.
 
 ## Open / Optional Owner Actions

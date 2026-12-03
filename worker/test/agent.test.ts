@@ -167,4 +167,59 @@ describe("runAgent", () => {
     const evs2 = parseSse(await res2.text());
     expect(evs2.at(-1)?.data).toMatchObject({ abstained: true, cited: [], answer: ABSTAIN });
   });
+
+  it("streams incremental tokens and fragmented tool_calls over SSE", async () => {
+    const enc = new TextEncoder();
+    const sseChunks = (frames: string[]) =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            for (const f of frames) c.enqueue(enc.encode(f));
+            c.close();
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+
+    const e = {
+      ...env,
+      RERANK: "off",
+      AI: { run: async () => ({ data: [[1, 0, 0]] }) },
+      VEC: {
+        query: async () => ({
+          matches: [{ id: "p0", score: 1, metadata: { doc_id: "d", page_start: 1, page_end: 1, text: "OER handbook", open_license: true } }],
+        }),
+      },
+    } as unknown as Env;
+
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        sseChunks([
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"tc_sse","type":"function","function":{"name":"search_doc","arguments":"{\\"query\\""}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"uments","arguments":":\\"OER\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      )
+      .mockResolvedValueOnce(
+        sseChunks([
+          'data: {"choices":[{"delta":{"content":"Tài liệu "}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"OER [1]."},"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      );
+
+    const res = sseResponse(async (sink) => {
+      await runAgent(e, { question: "OER?", sessionId: "s1", scope: "public", hasSessionDocs: false, history: [], traceId: "tr5" }, sink);
+    });
+    const evs = parseSse(await res.text());
+    const sourcesIdx = evs.findIndex((x) => x.event === "sources");
+    const firstTokIdx = evs.findIndex((x) => x.event === "token");
+    expect(sourcesIdx).toBeGreaterThan(-1);
+    expect(firstTokIdx).toBeGreaterThan(sourcesIdx);
+    expect(evs.filter((x) => x.event === "token").map((x) => (x.data as { t: string }).t)).toEqual([
+      "Tài liệu ",
+      "OER [1].",
+    ]);
+    expect(evs.at(-1)?.data).toMatchObject({ abstained: false, cited: [1], answer: "Tài liệu OER [1].", traceId: "tr5" });
+  });
 });

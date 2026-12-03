@@ -335,12 +335,40 @@ body {
   box-shadow: 0 4px 20px rgba(37, 99, 235, 0.1), 0 0 0 3px rgba(37, 99, 235, 0.08);
 }
 .composer-note { margin: 0; font-size: 0.79rem; }
-.attached-pill {
-  display: inline-flex; align-items: center; gap: 0.4rem; align-self: flex-start;
-  background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46;
-  padding: 0.22rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 500;
+.invoice-preview-card {
+  display: flex; align-items: center; gap: 0.65rem;
+  background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 11px;
+  padding: 0.45rem 0.6rem;
 }
-.attached-pill button { border: none; background: transparent; cursor: pointer; font-weight: 700; color: #065f46; }
+.invoice-preview-card.loading { background: #eff6ff; border-color: #bfdbfe; }
+.invoice-thumb {
+  width: 44px; height: 44px; object-fit: cover; border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.12); flex-shrink: 0; background: #fff;
+}
+.invoice-preview-info { flex: 1; min-width: 0; }
+.invoice-preview-title {
+  font-size: 0.78rem; font-weight: 600; color: #0f172a;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.invoice-preview-meta {
+  font-size: 0.74rem; color: #475569; margin-top: 0.08rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.invoice-loading-bar {
+  height: 3px; border-radius: 999px; margin-top: 0.3rem;
+  background: linear-gradient(90deg, #93c5fd 25%, #2563eb 50%, #93c5fd 75%);
+  background-size: 200% 100%; animation: shimmerBar 1.4s infinite linear;
+}
+@keyframes shimmerBar {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.invoice-clear-btn {
+  width: 24px; height: 24px; border: none; border-radius: 6px;
+  background: transparent; color: #475569; font-size: 1rem; font-weight: 700;
+  cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+}
+.invoice-clear-btn:hover { background: rgba(15, 23, 42, 0.08); color: #0f172a; }
 .composer-box textarea {
   width: 100%; min-width: 0; resize: none; border: none; outline: none;
   background: transparent; font-family: inherit; font-size: 0.93rem; line-height: 1.5;
