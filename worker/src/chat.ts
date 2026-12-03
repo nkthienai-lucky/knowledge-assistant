@@ -13,6 +13,7 @@ const CONV_ID_RE = /^[0-9a-f-]{16,64}$/;
 type ChatRequest = {
   question: string;
   conversationId: string;
+  hasExistingConv: boolean;
   scope: Scope;
   invoiceContext: Record<string, unknown> | null;
 };
@@ -68,9 +69,11 @@ async function parseChatBody(req: Request): Promise<ChatRequest | Response> {
   }
 
   let conversationId = crypto.randomUUID();
+  let hasExistingConv = false;
   if (obj.conversationId !== undefined && obj.conversationId !== null && obj.conversationId !== "") {
     if (typeof obj.conversationId !== "string" || !CONV_ID_RE.test(obj.conversationId)) return invalid();
     conversationId = obj.conversationId;
+    hasExistingConv = true;
   }
 
   let invoiceContext: Record<string, unknown> | null = null;
@@ -79,7 +82,7 @@ async function parseChatBody(req: Request): Promise<ChatRequest | Response> {
     invoiceContext = obj.invoiceContext as Record<string, unknown>;
   }
 
-  return { question: q, conversationId, scope, invoiceContext };
+  return { question: q, conversationId, hasExistingConv, scope, invoiceContext };
 }
 
 async function refuseOverQuota(env: Env, req: Request): Promise<Response | null> {
@@ -124,26 +127,45 @@ export async function handleChat(
   const ns = sessionNamespace(sessionId);
   const nowIso = new Date().toISOString();
 
-  // Fetch session docs flag and recent history in a single D1 batch (1 subrequest).
-  const [sessDocsRes, histRes] = await env.DB.batch<{ cnt?: number; role?: string; content?: string }>([
-    env.DB.prepare(
-      "SELECT count(*) AS cnt FROM documents d LEFT JOIN document_expiry e ON e.doc_id = d.id " +
-        "WHERE d.namespace = ?1 AND (e.expires_at IS NULL OR e.expires_at > ?2)",
-    ).bind(ns, nowIso),
-    env.DB.prepare(
-      "SELECT m.role, m.content FROM chat_messages m " +
-        "JOIN conversations c ON c.id = m.conversation_id " +
-        "WHERE m.conversation_id = ?1 AND c.session_id = ?2 " +
-        "ORDER BY m.created_at DESC LIMIT ?3",
-    ).bind(parsed.conversationId, sessionId, HISTORY_LIMIT),
-  ]);
-
-  const hasSessionDocs = (sessDocsRes.results[0]?.cnt ?? 0) > 0;
-  const history = [...histRes.results]
-    .reverse()
-    .filter((r): r is { role: "user" | "assistant"; content: string } =>
-      (r.role === "user" || r.role === "assistant") && typeof r.content === "string",
+  // Only query D1 when needed: skip session-doc check for scope="public", skip history on new conversations.
+  const needSessCheck = parsed.scope !== "public";
+  const stmts: D1PreparedStatement[] = [];
+  if (needSessCheck) {
+    stmts.push(
+      env.DB.prepare(
+        "SELECT count(*) AS cnt FROM documents d LEFT JOIN document_expiry e ON e.doc_id = d.id " +
+          "WHERE d.namespace = ?1 AND (e.expires_at IS NULL OR e.expires_at > ?2)",
+      ).bind(ns, nowIso),
     );
+  }
+  if (parsed.hasExistingConv) {
+    stmts.push(
+      env.DB.prepare(
+        "SELECT m.role, m.content FROM chat_messages m " +
+          "JOIN conversations c ON c.id = m.conversation_id " +
+          "WHERE m.conversation_id = ?1 AND c.session_id = ?2 " +
+          "ORDER BY m.created_at DESC LIMIT ?3",
+      ).bind(parsed.conversationId, sessionId, HISTORY_LIMIT),
+    );
+  }
+
+  let hasSessionDocs = false;
+  let history: { role: "user" | "assistant"; content: string }[] = [];
+  if (stmts.length > 0) {
+    const batchRes = await env.DB.batch<{ cnt?: number; role?: string; content?: string }>(stmts);
+    let idx = 0;
+    if (needSessCheck) {
+      hasSessionDocs = (batchRes[idx].results[0]?.cnt ?? 0) > 0;
+      idx += 1;
+    }
+    if (parsed.hasExistingConv) {
+      history = [...batchRes[idx].results]
+        .reverse()
+        .filter((r): r is { role: "user" | "assistant"; content: string } =>
+          (r.role === "user" || r.role === "assistant") && typeof r.content === "string",
+        );
+    }
+  }
 
   return sseResponse(async (sink) => {
     const started = performance.now();

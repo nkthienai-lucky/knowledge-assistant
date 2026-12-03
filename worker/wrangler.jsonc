@@ -70,6 +70,36 @@
         "ASK_PER_IP_DAY": "2000",
         "ASK_PER_DAY": "800"
       }
+    },
+    "production": {
+      "name": "knowledge-assistant",
+      "observability": { "enabled": true },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      "placement": { "region": "gcp:asia-southeast1" },
+      "ai": { "binding": "AI" },
+      "vectorize": [{ "binding": "VEC", "index_name": "ka-prod-vec" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "ka-prod-db",
+          "database_id": "269a5855-377c-4e20-b859-1913cd39deb1",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "assets": {
+        "directory": "../ui/dist",
+        "binding": "ASSETS",
+        "run_worker_first": ["/api/*"],
+        "not_found_handling": "single-page-application"
+      },
+      "triggers": { "crons": ["0 */6 * * *"] },
+      "services": [{ "binding": "VISION", "service": "vision-assistant-demo" }],
+      "vars": {
+        "ENVIRONMENT": "production",
+        "RETRIEVAL_MODE": "v2a",
+        "ABSTAIN_MIN_SCORE": "0",
+        "RERANK": "off"
+      }
     }
   }
 }

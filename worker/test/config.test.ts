@@ -17,7 +17,7 @@ describe("test env vars", () => {
 // (1.20260310.1) does not know it and refuses to start.
 function parseJsonc(raw: string): {
   compatibility_flags?: string[];
-  env?: Record<string, { compatibility_flags?: string[] }>;
+  env?: Record<string, { compatibility_flags?: string[]; vars?: Record<string, string> }>;
 } {
   const noComments = raw
     .split("\n")
@@ -27,12 +27,16 @@ function parseJsonc(raw: string): {
 }
 
 describe("fetch_redirect_error flag", () => {
-  it("is set in wrangler.jsonc and not dropped by env.staging", async () => {
+  it("is set in wrangler.jsonc and not dropped by env.staging or env.production", async () => {
     const deploy = parseJsonc((await import("../wrangler.jsonc?raw")).default);
     expect(deploy.compatibility_flags).toContain("fetch_redirect_error");
     // An env that declares its own flags would replace the inherited list.
-    const staging = deploy.env?.staging?.compatibility_flags;
-    if (staging !== undefined) expect(staging).toContain("fetch_redirect_error");
+    for (const envName of ["staging", "production"]) {
+      const flags = deploy.env?.[envName]?.compatibility_flags;
+      if (flags !== undefined) expect(flags).toContain("fetch_redirect_error");
+    }
+    expect(deploy.env?.production?.vars?.ALLOWED_CORPORA).toBeUndefined();
+    expect(deploy.env?.production?.vars?.RERANK).toBe("off");
   });
 
   it("is used by the code that needs it", async () => {

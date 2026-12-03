@@ -1,10 +1,28 @@
 # knowledge-assistant
 
-Stage 5 capstone: a retrieval-augmented knowledge assistant over uploaded PDF documents, with citations back to the source page. Ingestion and chunking are written in Rust (a Cargo workspace under `crates/`); the edge query path is TypeScript, because the Workers Free CPU limit (10 ms) ruled out a Rust/WASM request path (see `LESSONS.md`).
+Stage 5 capstone: a public-ready, retrieval-augmented knowledge assistant on Cloudflare Workers Free (`0 USD`), combining client-side Rust/WASM PDF parsing (`ka-wasm`), hybrid RAG with page citations, a 3-tool function-calling agent (`search_documents`, `calculate`, `extract_invoice` via service binding to `vision-assistant-demo`), anonymous signed sessions with 24-hour auto-cleanup, rate limits, and metadata-only observability.
 
-The design is in `AI-Engineer-Roadmap/docs/superpowers/specs/2026-12-02-capstone-stage-5-design.md`. That spec is a local-only document (the `docs/superpowers/` path is untracked and not pushed), so the link will not resolve on a clone.
+- **Production:** https://knowledge-assistant.khackho01125.workers.dev
+- **Staging:** https://knowledge-assistant-staging.khackho01125.workers.dev (eval & diagnostics)
+- **Design spec:** `AI-Engineer-Roadmap/docs/superpowers/specs/2026-12-02-capstone-stage-5-design.md` (local-only, untracked).
 
-Current crates: `ka-chunk` (page-aware word-window chunker), `ka-pdf` (per-page PDF text extraction with lopdf or pdf-extract, scanned-PDF and Vietnamese-diacritics quality checks), `ka-ingest` (CLI: PDF to Vectorize NDJSON and D1 SQL).
+## Architecture
+
+- **Rust crates (`crates/`):**
+  - `ka-chunk`: page-aware word-window chunker (512 words / 64 overlap, NFC normalization).
+  - `ka-pdf`: per-page PDF text extraction (`lopdf`, optional `pdf-extract` feature), scanned-PDF & Vietnamese diacritics checks.
+  - `ka-ingest`: native CLI generating `vectors.ndjson` (with `open_license` metadata) and `d1.sql`.
+  - `ka-wasm`: `wasm-bindgen` wrapper running `ka-pdf` (`lopdf`) + `ka-chunk` inside the visitor's browser (`ui/src/wasm/`) so raw uploaded PDFs never leave their machine.
+- **TypeScript Worker (`worker/`):**
+  - Public UI static assets (`ui/dist`) + `/api/*` edge router (`index.ts`).
+  - `POST /api/session`: HMAC-SHA256 signed `ka_sid` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), optional Turnstile check.
+  - `GET /api/docs`, `POST /api/docs/upload` (20 chunks/batch, max 400 chunks/doc, max 3 docs/session/day, max 3,500 uploaded chunks globally, `open_license: false`), `DELETE /api/docs/:docId`.
+  - `POST /api/chat`: 3-tool agent loop (max 4 steps), last 6 turns from D1, prompt-injection tag escaping, D1 FTS5 immediate fallback for fresh session uploads, SSE stream (`meta`, `tool_start`, `tool_result`, `sources`, `token`, `ping`, `done`, `error`).
+  - `POST /api/invoice`: forwards invoice/receipt images over Cloudflare Service Binding (`VISION`) to `vision-assistant-demo` `/v1/internal/analyze`.
+  - `POST /api/feedback` & `GET /api/stats`: user feedback and 24h latency/error metrics; optional metadata-only Langfuse push via `ctx.waitUntil`.
+  - `scheduled` Cron (`0 */6 * * *`): deletes expired session uploads (`24h`), old usage counters, and stale sessions/traces.
+- **React Web UI (`ui/`):** React 19 + Vite + `ka-wasm` drag-and-drop PDF upload, clickable `[n]` citation viewer, invoice attachment, privacy notice, and live stats modal.
+- **Evaluation (`eval/`):** Python harness reusing `docsqa` (`../docs-qa/src`) against staging `/api/ask`.
 
 `ka-ingest` (CLI) turns a PDF into Vectorize and D1 artifacts:
 
@@ -26,7 +44,27 @@ It refuses PDFs without a text layer (scanned) and prints `doc_id`, pages, empty
 
 Each vector's metadata carries `doc_id`, the page range and the chunk `text` (left out when the text exceeds 9 KiB, because Vectorize allows 10 KiB of metadata per vector). The Worker reads the text from the match, so the answer path makes no D1 call; ids without text (older vectors, FTS-only hits in V2b) still fall back to D1. After upgrading, re-run `ka-ingest` and `scripts/load-corpus.sh` so existing vectors get the text. Only the first 1500 characters of each chunk go to the reranker (it reads about 512 tokens), which saves CPU and Workers AI neurons; the prompt still uses the full chunk.
 
-The public demo corpus (two Vietnamese CC BY 4.0 PDFs, with source, licence, SHA-256 and dry-run results) is listed in [`corpus/README.md`](corpus/README.md). It is not loaded into production in M1.
+The public demo corpus (two Vietnamese CC BY 4.0 PDFs, with source, licence, SHA-256 and dry-run results) is listed in [`corpus/README.md`](corpus/README.md) and is loaded in both staging and production (`public` namespace, 108 vectors).
+
+## Build & Test
+
+```bash
+# Rust + WASM
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+./scripts/build-wasm.sh
+
+# UI (React + Vite)
+cd ui && npm ci && npm test && npm run build
+
+# Worker (TypeScript + vitest-pool-workers)
+cd worker && npm ci && npx tsc --noEmit && npm test
+npx wrangler deploy --dry-run --env production --outdir /tmp/ka-prod-dry
+
+# Eval harness (Python 3.12 + docsqa)
+cd eval && ../docs-qa/.venv/bin/python -m pytest -q
+```
 
 ## Worker (TypeScript, `worker/`)
 

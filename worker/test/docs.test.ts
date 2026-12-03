@@ -131,6 +131,12 @@ describe("docs upload, isolation, delete, and 24h cleanup", () => {
     expect(passages[0].open).toBe(false);
     expect(llmChain(e, "public", passages.every((p) => p.open === true)).map((c) => c.model)).toEqual(["test-model"]);
 
+    // Even when Vectorize has not indexed the fresh upload yet (empty matches), D1 FTS5 fallback finds it with open: false.
+    const staleVecEnv = { ...e, VEC: { query: async () => ({ matches: [] }) } } as unknown as Env;
+    const fallbackPassages = await retrieve(staleVecEnv, "Confidential", { namespaces: [sessNs], mode: "v2a", rerank: false });
+    expect(fallbackPassages).toHaveLength(1);
+    expect(fallbackPassages[0].open).toBe(false);
+
     // Session A CAN delete its own doc (removes Vectorize + D1).
     const delA = await worker.fetch(
       new Request(`https://ka.test/api/docs/${upBody.docId}`, { method: "DELETE", headers: { cookie: cookieA } }),

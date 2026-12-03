@@ -145,6 +145,22 @@ export async function retrieve(env: Env, query: string, opts: RetrieveOptions): 
     ids = rrf([vec.slice(0, candidateK), lex]).slice(0, candidateK);
   } else {
     ids = (await vectorCandidates(env, query, namespaces, candidateK, inline)).slice(0, candidateK);
+    // Vectorize mutations are eventually consistent (~10-60s). When querying a freshly
+    // uploaded session namespace returns nothing from Vectorize, fall back to D1 FTS5 / rows.
+    const sessNamespaces = namespaces.filter((ns) => ns.startsWith("sess:"));
+    if (ids.length === 0 && sessNamespaces.length > 0) {
+      const lex = await ftsCandidates(env, query, sessNamespaces, candidateK);
+      if (lex.length > 0) {
+        ids = lex.slice(0, candidateK);
+      } else {
+        const { results } = await env.DB.prepare(
+          `SELECT id FROM chunks WHERE namespace IN (${placeholders(sessNamespaces.length)}) ORDER BY ordinal ASC LIMIT ?`,
+        )
+          .bind(...sessNamespaces, finalK)
+          .all<{ id: string }>();
+        ids = results.map((r) => r.id);
+      }
+    }
   }
   if (ids.length === 0) return [];
 
