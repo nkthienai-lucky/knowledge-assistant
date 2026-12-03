@@ -42,6 +42,15 @@ Reranker off experiment (2026-12-02, staging version 8c46e525, `RERANK=off` in `
 
 Earlier attempt: A/B repeat of the dev smoke (reranker on vs off, 3 runs each) was started on 2026-12-02 and interrupted before any result was kept: no data, still to do. The interruption left staging on `RERANK=on` (version c7030b03); on 2026-12-03 the committed configuration was redeployed (version 0a14001e, `RERANK=off`), then checked with `/api/health` 200, `/api/diag/llm` reachable and one `/api/ask` ending in `done` with citations.
 
+Owner confirmation (2026-12-03): the Cloudflare account is on the Free plan (stated by the owner; not checkable with the wrangler token).
+
+LLM provider comparison, Google Gemini API (2026-12-03, called from the local WSL machine, not from the Worker; synthetic 9,235-character context, no corpus text; streaming; key not stored anywhere in the repo):
+
+- `gemini-3.5-flash-lite`: first run 6/6 ok, time to first token median 0.69 s (max 1.05), total median 0.93 s (max 1.32), citations 4/4, abstain 2/2; 8 more sequential calls 8/8, total median 1.09 s, max 6.34 s; one tool call returned `get_time`. 20 parallel calls: 14 ok, 6 `429` (Free tier limit 15 requests per minute, quoted in the error).
+- `gemini-3.1-flash-lite`: 6/6, total median 1.57 s, max 9.18 s. `gemma-4-26b-a4b-it`: 4 ok, 2 `503`, total median 8.1 s. `gemini-3.8-flash`: every call `503` high demand.
+- For comparison, the current provider measured in staging logs: `llmStreamMs` median 1.85 s, p90 2.87 s (different vantage point, prompts and answer lengths, so not like for like).
+- Not switched: staging still uses the current provider. Free-tier requests per day were not verified (third-party pages say about 500; the AI Studio rate-limit page of the project is authoritative). The Gemini API terms say unpaid-service input and output may be used to improve Google products and be read by human reviewers, so the copyrighted staging corpus should not be sent on the free tier.
+
 Quotas and CPU after adding them (2026-12-03, staging, `RERANK=off`, quota limits 120/min and 2000/day per IP, 800/day total):
 
 - Quota code (`src/quota.ts`, migration `0002_usage.sql`, applied to staging D1): 147 Worker tests pass. Live check with a temporary `ASK_PER_MINUTE=3`: three calls in a minute that already had counted calls got `429 {"error":"rate_limited"}` with `retry-after: 60`; the two calls in the next minute got 200 with a `done` event; D1 per-minute counters matched. The committed limits were redeployed afterwards. A first attempt of that check returned curl code 000 on all five calls; cause unknown, not reproduced.

@@ -234,3 +234,8 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: killing the `npx` pid left the node child tailing forever (this was the source of the earlier "tail never connected"). `pkill -f "[w]rangler tail"` still matched the shell when the same command contained that text in a heredoc.
 - Fix: run the tail under `setsid` and kill the process group; verified no leftover after a run. To clean up by hand, select PIDs with `ps ... | awk` on the executable name.
+
+## 2026-12-03 SUCCESS: Gemini Flash-Lite is a fast LLM candidate, with Free-tier strings
+
+- `gemini-3.5-flash-lite` answered a RAG-sized synthetic prompt in about 1 s total from the local machine, but the Free tier stops at 15 requests per minute and its terms allow using unpaid input for product improvement and human review.
+- Next time: benchmark a candidate from the Worker itself before switching, keep the old provider as fallback on 429/503, send only openly licensed text to free tiers, and never overwrite a Worker secret whose old value is not saved somewhere.
