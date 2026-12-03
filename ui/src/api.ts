@@ -93,6 +93,15 @@ export async function deleteDoc(docId: string): Promise<void> {
   if (!res.ok) throw new Error(`Delete failed (${res.status})`);
 }
 
+/** Best-effort ping to wake sleeping GPU containers before an invoice image upload. */
+export async function warmupInvoice(): Promise<void> {
+  try {
+    await fetch("/api/invoice/status", { credentials: "same-origin" });
+  } catch {
+    // Silent warm-up; errors surface cleanly during actual upload if still offline.
+  }
+}
+
 export async function analyzeInvoice(base64: string, schemaId: "invoice_v1" | "receipt_v1" = "invoice_v1") {
   const res = await fetch("/api/invoice", {
     method: "POST",
@@ -100,8 +109,12 @@ export async function analyzeInvoice(base64: string, schemaId: "invoice_v1" | "r
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ data: base64, schemaId, verify: true }),
   });
-  const body = (await res.json()) as Record<string, unknown>;
-  if (!res.ok) throw new Error(String(body.error ?? `Invoice failed (${res.status})`));
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const err = new Error(String(body.error ?? `Invoice failed (${res.status})`)) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
   return body;
 }
 

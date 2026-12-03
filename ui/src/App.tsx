@@ -8,6 +8,7 @@ import {
   sendFeedback,
   streamChat,
   uploadDocBatches,
+  warmupInvoice,
   type DocItem,
   type SourceCitation,
   type StatsPayload,
@@ -32,11 +33,19 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+function isRetryableInvoiceError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const status = (err as Error & { status?: number }).status;
+  if (status === 502 || status === 504) return true;
+  return /vision_unreachable|\b502\b|\b504\b|Failed to fetch/i.test(err.message);
+}
+
 type AppProps = {
   parsePdf?: typeof parsePdfInBrowser;
+  invoiceRetryDelayMs?: number;
 };
 
-export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
+export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }: AppProps) {
   const [docs, setDocs] = useState<DocItem[]>([]);
   const [scope, setScope] = useState<"all" | "public" | "session">("all");
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -47,6 +56,8 @@ export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [invoiceStatus, setInvoiceStatus] = useState<string | null>(null);
+  const [invoiceError, setInvoiceError] = useState<string | null>(null);
   const [invoiceAttached, setInvoiceAttached] = useState<{
     fileName: string;
     structured: Record<string, unknown>;
@@ -62,6 +73,7 @@ export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
   const refreshDocs = useCallback(async () => {
     const d = await listDocs();
     setDocs(d);
+    return d;
   }, []);
 
   const refreshStats = useCallback(async () => {
@@ -131,7 +143,10 @@ export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
     setUploadError(null);
     try {
       await deleteDoc(docId);
-      await refreshDocs();
+      const nextDocs = await refreshDocs();
+      if (scope === "session" && !nextDocs.some((d) => d.scope === "session")) {
+        setScope("all");
+      }
       setUploadState("Đã xoá tài liệu.");
     } catch (e) {
       setUploadError(e instanceof Error ? e.message : "Không thể xoá tài liệu");
@@ -140,18 +155,46 @@ export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
 
   const handleAttachInvoice = async (file: File) => {
     setInvoiceBusy(true);
-    setUploadError(null);
+    setInvoiceError(null);
+    setInvoiceStatus("Đang đọc ảnh hoá đơn (lần đầu khởi động GPU có thể mất ~1–2 phút)...");
     try {
       const b64 = await fileToBase64(file);
-      const res = await analyzeInvoice(b64, "invoice_v1");
+      let res: Record<string, unknown>;
+      try {
+        res = await analyzeInvoice(b64, "invoice_v1");
+      } catch (firstErr) {
+        if (!isRetryableInvoiceError(firstErr)) throw firstErr;
+        setInvoiceStatus("GPU OCR đang khởi động nguội, đang tự động thử lại...");
+        if (invoiceRetryDelayMs > 0) {
+          await new Promise((r) => setTimeout(r, invoiceRetryDelayMs));
+        }
+        res = await analyzeInvoice(b64, "invoice_v1");
+      }
       const structured = (res.structured as Record<string, unknown>) ?? res;
       setInvoiceAttached({ fileName: file.name, structured });
+      setInvoiceStatus(null);
     } catch (e) {
-      setUploadError(e instanceof Error ? `Hoá đơn: ${e.message}` : "Không đọc được ảnh hoá đơn");
+      setInvoiceStatus(null);
+      setInvoiceError(
+        e instanceof Error
+          ? `Hoá đơn chưa đọc được (${e.message}). Nếu GPU vừa khởi động, vui lòng thử lại sau vài giây.`
+          : "Không đọc được ảnh hoá đơn. Vui lòng thử lại.",
+      );
     } finally {
       setInvoiceBusy(false);
     }
   };
+
+  const handleNewChat = useCallback(() => {
+    if (busy) return;
+    setTurns([]);
+    setConversationId(undefined);
+    setActiveSources([]);
+    setActiveCitationN(null);
+    setInvoiceAttached(null);
+    setInvoiceStatus(null);
+    setInvoiceError(null);
+  }, [busy]);
 
   const handleSend = async (question: string) => {
     const userId = crypto.randomUUID();
@@ -240,6 +283,8 @@ export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
     setTurns((prev) => prev.map((t) => (t.id === turnId ? { ...t, feedback: rating } : t)));
   };
 
+  const docTitles = Object.fromEntries(docs.map((d) => [d.id, d.title]));
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -247,16 +292,21 @@ export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
           <h1>Knowledge Assistant</h1>
           <span className="subtitle">RAG có trích dẫn · Agent 3 tool · Cloudflare Workers Free</span>
         </div>
-        <button
-          type="button"
-          className="btn-ghost"
-          onClick={() => {
-            setMetricsOpen(true);
-            void refreshStats();
-          }}
-        >
-          Giám sát &amp; Số liệu
-        </button>
+        <div className="topbar-actions">
+          <button type="button" className="btn-ghost" onClick={handleNewChat} disabled={busy}>
+            Cuộc trò chuyện mới
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => {
+              setMetricsOpen(true);
+              void refreshStats();
+            }}
+          >
+            Giám sát &amp; Số liệu
+          </button>
+        </div>
       </header>
 
       <PrivacyBanner />
@@ -277,6 +327,9 @@ export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
           busy={busy}
           invoiceAttached={invoiceAttached}
           invoiceBusy={invoiceBusy}
+          invoiceStatus={invoiceStatus}
+          invoiceError={invoiceError}
+          onWarmupInvoice={() => void warmupInvoice()}
           onAttachInvoice={handleAttachInvoice}
           onClearInvoice={() => setInvoiceAttached(null)}
           onSend={handleSend}
@@ -287,7 +340,12 @@ export function App({ parsePdf = parsePdfInBrowser }: AppProps) {
           onFeedback={handleFeedback}
         />
 
-        <SourcesPanel sources={activeSources} activeIndex={activeCitationN} onSelect={setActiveCitationN} />
+        <SourcesPanel
+          sources={activeSources}
+          activeIndex={activeCitationN}
+          onSelect={setActiveCitationN}
+          docTitles={docTitles}
+        />
       </main>
 
       <MetricsModal

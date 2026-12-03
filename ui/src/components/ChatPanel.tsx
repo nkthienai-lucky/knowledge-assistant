@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { SourceCitation, ToolEvent } from "../api";
 
 export type ChatTurn = {
@@ -17,6 +17,9 @@ type Props = {
   busy: boolean;
   invoiceAttached: { fileName: string; structured: Record<string, unknown> } | null;
   invoiceBusy: boolean;
+  invoiceStatus: string | null;
+  invoiceError: string | null;
+  onWarmupInvoice: () => void;
   onAttachInvoice: (file: File) => Promise<void>;
   onClearInvoice: () => void;
   onSend: (question: string) => Promise<void>;
@@ -24,20 +27,21 @@ type Props = {
   onFeedback: (turnId: string, traceId: string, rating: "up" | "down") => Promise<void>;
 };
 
-function renderWithCitations(
+function renderCiteTokens(
   text: string,
   sources: SourceCitation[] | undefined,
   onSelect: (sources: SourceCitation[], n: number) => void,
+  keyPrefix: string,
 ): ReactNode {
   if (!sources || sources.length === 0) return text;
   const parts = text.split(/(\[\d+\])/g);
   return parts.map((part, idx) => {
     const m = /^\[(\d+)\]$/.exec(part);
-    if (!m) return <span key={idx}>{part}</span>;
+    if (!m) return <Fragment key={`${keyPrefix}-t-${idx}`}>{part}</Fragment>;
     const n = Number(m[1]);
     return (
       <button
-        key={idx}
+        key={`${keyPrefix}-c-${idx}`}
         type="button"
         className="inline-cite"
         onClick={() => onSelect(sources, n)}
@@ -49,11 +53,31 @@ function renderWithCitations(
   });
 }
 
+function renderAssistantContent(
+  text: string,
+  sources: SourceCitation[] | undefined,
+  onSelect: (sources: SourceCitation[], n: number) => void,
+): ReactNode {
+  const segments = text.split(/(\*\*[^*\n]+?\*\*|`[^`\n]+?`)/g);
+  return segments.map((seg, idx) => {
+    if (seg.startsWith("**") && seg.endsWith("**") && seg.length > 4) {
+      return <strong key={`b-${idx}`}>{renderCiteTokens(seg.slice(2, -2), sources, onSelect, `b-${idx}`)}</strong>;
+    }
+    if (seg.startsWith("`") && seg.endsWith("`") && seg.length > 2) {
+      return <code key={`k-${idx}`}>{seg.slice(1, -1)}</code>;
+    }
+    return <Fragment key={`p-${idx}`}>{renderCiteTokens(seg, sources, onSelect, `p-${idx}`)}</Fragment>;
+  });
+}
+
 export function ChatPanel({
   turns,
   busy,
   invoiceAttached,
   invoiceBusy,
+  invoiceStatus,
+  invoiceError,
+  onWarmupInvoice,
   onAttachInvoice,
   onClearInvoice,
   onSend,
@@ -61,6 +85,12 @@ export function ChatPanel({
   onFeedback,
 }: Props) {
   const [input, setInput] = useState("");
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (turns.length === 0) return;
+    messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
+  }, [turns, busy]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -108,7 +138,7 @@ export function ChatPanel({
             )}
             <div className="msg-body">
               {turn.role === "assistant"
-                ? renderWithCitations(turn.content || (busy ? "..." : ""), turn.sources, onSelectCitation)
+                ? renderAssistantContent(turn.content || (busy ? "..." : ""), turn.sources, onSelectCitation)
                 : turn.content}
             </div>
             {turn.role === "assistant" && turn.traceId && (
@@ -142,9 +172,20 @@ export function ChatPanel({
             )}
           </div>
         ))}
+        <div ref={messagesEndRef} aria-hidden="true" />
       </div>
 
       <form className="composer" onSubmit={submit}>
+        {invoiceStatus && (
+          <p className="status-ok composer-note" role="status">
+            {invoiceStatus}
+          </p>
+        )}
+        {invoiceError && (
+          <p className="status-err composer-note" role="alert">
+            {invoiceError}
+          </p>
+        )}
         {invoiceAttached && (
           <div className="attached-pill">
             <span>Hoá đơn đã trích: {invoiceAttached.fileName}</span>
@@ -154,7 +195,7 @@ export function ChatPanel({
           </div>
         )}
         <div className="composer-row">
-          <label className="btn-attach" title="Đính kèm ảnh hoá đơn">
+          <label className="btn-attach" title="Đính kèm ảnh hoá đơn" onClick={onWarmupInvoice}>
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp"

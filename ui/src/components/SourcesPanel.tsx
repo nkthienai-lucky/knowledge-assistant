@@ -4,9 +4,10 @@ type Props = {
   sources: SourceCitation[];
   activeIndex: number | null;
   onSelect: (n: number) => void;
+  docTitles?: Record<string, string>;
 };
 
-export function SourcesPanel({ sources, activeIndex, onSelect }: Props) {
+export function SourcesPanel({ sources, activeIndex, onSelect, docTitles }: Props) {
   return (
     <aside className="sources-panel" aria-label="Nguồn trích dẫn">
       <h2>Nguồn trích dẫn ({sources.length})</h2>
@@ -16,21 +17,25 @@ export function SourcesPanel({ sources, activeIndex, onSelect }: Props) {
         </p>
       ) : (
         <ul className="source-list">
-          {sources.map((s) => (
-            <li
-              key={`${s.chunkId}-${s.n}`}
-              className={activeIndex === s.n ? "source-card active" : "source-card"}
-              onClick={() => onSelect(s.n)}
-            >
-              <div className="source-head">
-                <span className="cite-badge">[{s.n}]</span>
-                <span>
-                  Trang {s.pageStart === s.pageEnd ? s.pageStart : `${s.pageStart}–${s.pageEnd}`}
-                </span>
-              </div>
-              <p className="source-excerpt">{s.excerpt}</p>
-            </li>
-          ))}
+          {sources.map((s) => {
+            const docTitle = docTitles?.[s.docId];
+            return (
+              <li
+                key={`${s.chunkId}-${s.n}`}
+                className={activeIndex === s.n ? "source-card active" : "source-card"}
+                onClick={() => onSelect(s.n)}
+              >
+                <div className="source-head">
+                  <span className="cite-badge">[{s.n}]</span>
+                  <span>
+                    Trang {s.pageStart === s.pageEnd ? s.pageStart : `${s.pageStart}–${s.pageEnd}`}
+                  </span>
+                </div>
+                {docTitle && <div className="source-doc-title" title={docTitle}>{docTitle}</div>}
+                <p className="source-excerpt">{s.excerpt}</p>
+              </li>
+            );
+          })}
         </ul>
       )}
     </aside>

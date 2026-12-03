@@ -56,10 +56,10 @@ describe("Knowledge Assistant UI", () => {
             event: "sources",
             data: [{ n: 1, chunkId: "pub1:00000", docId: "pub1", pageStart: 4, pageEnd: 5, excerpt: "Đoạn trích mẫu" }],
           },
-          { event: "token", data: { t: "Nội dung mẫu [1]." } },
+          { event: "token", data: { t: "**Nội dung** mẫu [1]." } },
           {
             event: "done",
-            data: { abstained: false, cited: [1], answer: "Nội dung mẫu [1].", traceId: "11111111-1111-4111-8111-111111111111" },
+            data: { abstained: false, cited: [1], answer: "**Nội dung** mẫu [1].", traceId: "11111111-1111-4111-8111-111111111111" },
           },
         ]);
       }
@@ -83,6 +83,9 @@ describe("Knowledge Assistant UI", () => {
     await waitFor(() => {
       expect(screen.getByText("Đoạn trích mẫu")).toBeTruthy();
       expect(screen.getByText(/search_documents: 1 đoạn/)).toBeTruthy();
+      const bold = screen.getByText("Nội dung");
+      expect(bold.tagName).toBe("STRONG");
+      expect(screen.getAllByText("Phong trào Bình dân học vụ số").length).toBeGreaterThanOrEqual(2);
     });
 
     fireEvent.click(screen.getByText("Không đúng"));
@@ -91,6 +94,46 @@ describe("Knowledge Assistant UI", () => {
         "/api/feedback",
         expect.objectContaining({ method: "POST" }),
       );
+    });
+
+    fireEvent.click(screen.getByText("Cuộc trò chuyện mới"));
+    await waitFor(() => {
+      expect(screen.getByText("Hỏi đáp tài liệu, tính toán & trích hoá đơn")).toBeTruthy();
+    });
+  });
+
+  it("auto-retries invoice upload once after 502 cold-start failure", async () => {
+    let invoiceAttempts = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/session") {
+        return new Response(JSON.stringify({ hasSession: true, sessionTag: "abcd", ttlHours: 24 }), { status: 200 });
+      }
+      if (url === "/api/docs") {
+        return new Response(JSON.stringify({ docs: [] }), { status: 200 });
+      }
+      if (url === "/api/invoice") {
+        invoiceAttempts += 1;
+        if (invoiceAttempts === 1) {
+          return new Response("Bad Gateway", { status: 502 });
+        }
+        return new Response(
+          JSON.stringify({ structured: { supplier_name: "Cửa hàng ABC", total_amount: 120000 } }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { container } = render(<App invoiceRetryDelayMs={0} />);
+    const fileInput = container.querySelector('input[type="file"][accept*="image/png"]') as HTMLInputElement;
+    expect(fileInput).toBeTruthy();
+    const imgFile = new File(["fake-png"], "bill.png", { type: "image/png" });
+    fireEvent.change(fileInput, { target: { files: [imgFile] } });
+
+    await waitFor(() => {
+      expect(invoiceAttempts).toBe(2);
+      expect(screen.getByText(/Hoá đơn đã trích: bill\.png/)).toBeTruthy();
     });
   });
 });

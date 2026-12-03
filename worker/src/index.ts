@@ -8,7 +8,7 @@ import type { Env } from "./env";
 import { json } from "./http";
 import { handleFeedback, handleStats, recordTrace } from "./observability";
 import { handleCreateSession, readSessionId, requireSession, sessionHash } from "./session";
-import { handleInvoiceAnalyze } from "./tools/invoice";
+import { handleInvoiceAnalyze, handleInvoiceStatus } from "./tools/invoice";
 
 export default {
   async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
@@ -84,6 +84,12 @@ export default {
 
       if (pathname === "/api/stats" && req.method === "GET") {
         return handleStats(env);
+      }
+
+      if (pathname === "/api/invoice/status" && req.method === "GET") {
+        const s = await requireSession(req, env);
+        if (s instanceof Response) return s;
+        return handleInvoiceStatus(env);
       }
 
       if (pathname === "/api/invoice" && req.method === "POST") {

@@ -3,6 +3,29 @@ import { json } from "../http";
 
 const MAX_INVOICE_BODY_BYTES = 11_500_000; // ~8 MB binary base64 + JSON wrapper
 const INTERNAL_TIMEOUT_MS = 180_000;
+const STATUS_TIMEOUT_MS = 8_000;
+
+/** Ping the bound Vision worker to wake Modal GPU containers before an upload. */
+export async function handleInvoiceStatus(env: Env): Promise<Response> {
+  if (!env.VISION) {
+    return json({ ready: false, configured: false }, 200);
+  }
+  try {
+    const upstream = await env.VISION.fetch(
+      new Request("https://vision-internal/v1/demo/status", {
+        method: "GET",
+        signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+      }),
+    );
+    if (upstream.ok) {
+      const out = await upstream.json().catch(() => ({}));
+      return json({ ready: true, warming: false, upstream: out }, 200);
+    }
+    return json({ ready: false, warming: true }, 200);
+  } catch {
+    return json({ ready: false, warming: true }, 200);
+  }
+}
 
 export async function handleInvoiceAnalyze(req: Request, env: Env): Promise<Response> {
   if (!env.VISION || !env.VISION_INTERNAL_TOKEN?.trim()) {

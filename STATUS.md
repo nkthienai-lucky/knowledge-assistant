@@ -4,7 +4,7 @@ Date: 2026-12-03 (see `git log -1` for latest commit)
 
 ## State: Production live on Cloudflare Workers Free (M1–M4 implemented and verified)
 
-- **Production URL:** https://knowledge-assistant.khackho01125.workers.dev (Version ID `d407f0d6-6220-4573-9c5a-458bde81ac8a`, `placement: gcp:asia-southeast1`, cron `0 */6 * * *`)
+- **Production URL:** https://knowledge-assistant.khackho01125.workers.dev (Version ID `db823df3-c499-4fb8-94c9-b21dea1087c0`, `placement: gcp:asia-southeast1`, cron `0 */6 * * *`)
 - **Staging URL:** https://knowledge-assistant-staging.khackho01125.workers.dev (Version ID `d9a36d62-1596-4529-bfa4-1b773582e7c0`)
 - **Cloudflare resources (production):**
   - D1 `ka-prod-db` (`269a5855-377c-4e20-b859-1913cd39deb1`, APAC), migrations `0001`–`0004` applied.
@@ -16,9 +16,9 @@ Date: 2026-12-03 (see `git log -1` for latest commit)
 
 ## Artifact Sizes
 
-- Worker bundle (`wrangler deploy --env production`): `85.73 KiB` raw / `21.98 KiB` gzip (Workers Free limit: 3 MiB), startup `1 ms`.
+- Worker bundle (`wrangler deploy --env production`): `86.63 KiB` raw / `22.12 KiB` gzip (Workers Free limit: 3 MiB), startup `1 ms`.
 - Client PDF parser (`ui/src/wasm/ka_wasm_bg.wasm`, after `wasm-opt -Oz`): `1.9 MB` raw / `793,051` bytes (`774.5 KiB`) gzip; Vite bundle `dist/assets/ka_wasm_bg-*.wasm`: `1,888.29 kB` (`811.26 kB` gzip).
-- UI JS (`dist/assets/index-*.js`): `240.04 kB` (`75.62 kB` gzip); CSS `6.36 kB` (`1.82 kB` gzip); HTML `0.44 kB`.
+- UI JS (`dist/assets/index-*.js`): `242.19 kB` (`76.45 kB` gzip); CSS `7.17 kB` (`1.99 kB` gzip); HTML `0.44 kB`.
 
 ## Evaluation Results (M2a Dev & M4 Held-Out)
 
@@ -44,13 +44,14 @@ Decision: `RERANK=off` locked for production and staging (`Cited Page Hit` 16/18
 - **CPU & load:**
   - Mixed production `wrangler tail` (13 events): `cpuTime` min `1`, **median `5 ms`**, p90 `18`, max `31 ms`, outcomes all `ok`. Note: isolated multi-step `/api/chat` agent turns took `15–31 ms` CPU.
   - Staging `/api/ask` (`scripts/measure-cpu.sh ... 30` on `d9a36d62` / `2c3c993f`): 30/30 HTTP 200, 30 tail events, `cpuTime` min `6`, **median `13 ms`**, p90 `22`, max `27 ms`, outcomes `{"ok": 30}` (above the 10 ms Free median target; 0 `exceededCpu` kills).
-  - Concurrent load (`scripts/load-test.mjs ... 24 8` on staging): 24/24 HTTP 200, 24 `done`, 0 errors, wall `11,889 ms`, `p50 3,525 ms`, `p95 5,682 ms`, `max 6,050 ms`.
+  - Concurrent load (`scripts/load-test.mjs ... 20 10` on staging): 24/24 (prior run) and 20/20 HTTP `200`, 20 `done`, 0 errors, wall `9,024 ms`, `p50 3,094 ms`, `p95 6,948 ms`, `max 6,948 ms`.
+  - Dev/End-User QA & UX fix pass (`db823df3`): fixed mobile `390×844` clipped `"Gửi"` button and stacked chat-first layout, added `<strong>`/`<code>` Markdown rendering with `[n]` citations, auto-scroll, document title display in `SourcesPanel`, `"Cuộc trò chuyện mới"` reset, `GET /api/invoice/status` warm-up ping (`200 OK` live), and 1x client auto-retry on `502`/`504` invoice cold starts. Verified live in Chromium (`1440×900` & `390×844`, `0` console errors, `0` horizontal overflow).
 
 ## Verified Test Suites
 
 - Rust workspace (`cargo test --workspace`, `clippy -D warnings`, `cargo fmt --check`): **45 passed**, 1 ignored (`real_book`).
-- Worker (`cd worker && npm test && npx tsc --noEmit`): **187 passed** (20 files), clean typecheck.
-- Web UI (`cd ui && npm test && npm run build`): **1 passed**, clean Vite production build.
+- Worker (`cd worker && npm test`): **187 passed** (20 files).
+- Web UI (`cd ui && npm test && npm run build`): **2 passed**, clean Vite production build.
 - Eval harness (`cd eval && ../docs-qa/.venv/bin/python -m pytest -q`): **18 passed**.
 
 ## Open / Optional Owner Actions
@@ -58,5 +59,5 @@ Decision: `RERANK=off` locked for production and staging (`Cited Page Hit` 16/18
 - Rotate `GEMINI_API_KEY` (the original key was previously pasted in chat) and update both staging and production via `npx wrangler secret put GEMINI_API_KEY --env <staging|production>`.
 - Optional production hardening: configure `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY`, `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`, UptimeRobot `/api/health` ping, and custom domain.
 - Public-corpus Ragas judge evaluation (`eval/public/`) was not run because the public Vietnamese question set requires owner answer review (M2a Task 5).
-- Live `/api/invoice` call against Modal GPU was not executed in the final production check (cold start 29–162 s; covered by unit tests on both `knowledge-assistant` and `vision-assistant-demo` plus live 401 auth check on `/v1/internal/analyze`).
+- Live `/api/invoice` call against Modal GPU was tested in QA: cold start (`invoice-01.png`) hit `502` at `133.77 s` before container readiness; warm call (`receipt-05.png`) succeeded in `19.70 s` (`latency_ms: 3209`) and chained accurately with `calculate` (`599.500 -> 647.460 VNĐ`). Added `GET /api/invoice/status` warm-up on attach + 1x client retry on `502`/`504`, though a cold Modal L4 boot (~120–135 s) can still exceed a single synchronous proxy timeout.
 - On multi-step `/api/chat` requests, single-request CPU (`15–31 ms`) exceeds the 10 ms Workers Free soft target (though 0 `exceededCpu` errors occurred); if sustained traffic triggers Cloudflare Error 1102, move to Workers Paid or reduce agent subrequests.
