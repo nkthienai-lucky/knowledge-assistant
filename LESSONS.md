@@ -292,3 +292,8 @@ Append-only log. Entry format: date, kind, what happened, why, what to do next t
 
 - What happened: Reviewing the initial live demo showed portfolio/infra terms (`ka-wasm`, `Cloudflare Workers Free`, `RAG`, `search_documents`, and the `"Giám sát & Số liệu"` ops modal) surfaced directly to end users.
 - Fix (`263faa5a`): Replaced UI strings with natural Vietnamese, mapped tool pills to user-friendly labels (`Đã tra cứu tài liệu`, `Đã đọc dữ liệu hoá đơn`, `Đã tính toán`), gated the Ops modal behind `?admin=1` / `?debug=1`, added copy-to-clipboard, typing dots, citation excerpt cleanup, and a cohesive Slate/Blue design system. Verified live on Desktop (`1440×900`) and Mobile (`390×844`) with 0 console errors.
+
+## 2026-12-03 SUCCESS: Editorial UI/UX redesign and CSS cascade lesson
+
+- What happened: Even after stripping dev jargon, the boxed 3-column layout felt cramped and button labels (`Cuộc trò chuyện mới`) forced the mobile title to wrap onto 3 lines, while `.btn-ghost { display: inline-flex }` defined later in `styles.css` accidentally overrode `.drawer-toggle { display: none }` on Desktop.
+- Fix (`aa64abe3`): Redesigned `ui/src` into a spacious 2->3 pane editorial layout (`Be Vietnam Pro`, welcome prompt cards, block Markdown `<ol>`/`<ul>`/`<li>`/`<h4>`, contextual collapsible `SourcesPanel`, unified `<textarea>` composer, mobile slide-over drawers, `+ Mới` mobile label, `.topbar .drawer-toggle` specificity, and hiding `.msg-actions` until streaming finishes). Verified live on `390×844` and `1440×900` with `0` console errors.

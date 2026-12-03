@@ -65,10 +65,10 @@ describe("Knowledge Assistant UI", () => {
               },
             ],
           },
-          { event: "token", data: { t: "**Nội dung** mẫu [1]." } },
+          { event: "token", data: { t: "**Nội dung** mẫu [1].\n\n- Mục một\n- Mục hai" } },
           {
             event: "done",
-            data: { abstained: false, cited: [1], answer: "**Nội dung** mẫu [1].", traceId: "11111111-1111-4111-8111-111111111111" },
+            data: { abstained: false, cited: [1], answer: "**Nội dung** mẫu [1].\n\n- Mục một\n- Mục hai", traceId: "11111111-1111-4111-8111-111111111111" },
           },
         ]);
       }
@@ -99,6 +99,8 @@ describe("Knowledge Assistant UI", () => {
       expect(screen.getByText("Sao chép")).toBeTruthy();
       const bold = screen.getByText("Nội dung");
       expect(bold.tagName).toBe("STRONG");
+      const li = screen.getByText("Mục một");
+      expect(li.tagName).toBe("LI");
       expect(screen.getAllByText("Phong trào Bình dân học vụ số").length).toBeGreaterThanOrEqual(2);
     });
 
@@ -112,7 +114,7 @@ describe("Knowledge Assistant UI", () => {
 
     fireEvent.click(screen.getByText("Cuộc trò chuyện mới"));
     await waitFor(() => {
-      expect(screen.getByText("Hỏi đáp tài liệu, tính toán & trích hoá đơn")).toBeTruthy();
+      expect(screen.getByText("Tôi có thể giúp gì cho bạn?")).toBeTruthy();
     });
   });
 

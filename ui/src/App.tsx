@@ -16,7 +16,6 @@ import {
 import { ChatPanel, type ChatTurn } from "./components/ChatPanel";
 import { DocsSidebar } from "./components/DocsSidebar";
 import { MetricsModal } from "./components/MetricsModal";
-import { PrivacyBanner } from "./components/PrivacyBanner";
 import { SourcesPanel } from "./components/SourcesPanel";
 import { parsePdfInBrowser } from "./wasm";
 
@@ -65,6 +64,8 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
 
   const [activeSources, setActiveSources] = useState<SourceCitation[]>([]);
   const [activeCitationN, setActiveCitationN] = useState<number | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
 
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
@@ -201,6 +202,8 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
     setConversationId(undefined);
     setActiveSources([]);
     setActiveCitationN(null);
+    setSourcesOpen(false);
+    setSidebarOpen(false);
     setInvoiceAttached(null);
     setInvoiceStatus(null);
     setInvoiceError(null);
@@ -257,6 +260,9 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
           onSources: (sources) => {
             setActiveSources(sources);
             setActiveCitationN(sources[0]?.n ?? null);
+            if (sources.length > 0 && (typeof window === "undefined" || window.innerWidth > 980)) {
+              setSourcesOpen(true);
+            }
             setTurns((prev) => prev.map((t) => (t.id === assistantId ? { ...t, sources } : t)));
           },
           onToken: (tok) => {
@@ -294,25 +300,46 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
   };
 
   const docTitles = Object.fromEntries(docs.map((d) => [d.id, d.title]));
+  const hasVisibleSources = sourcesOpen && activeSources.length > 0;
 
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-badge" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M7 4h7l4 4v12a1 1 0 01-1 1H7a1 1 0 01-1-1V5a1 1 0 011-1z" />
-              <path strokeLinecap="round" strokeLinejoin="round" d="M14 4v4h4M9 13h6M9 17h4" />
+        <div className="topbar-left">
+          <button
+            type="button"
+            className="btn-ghost drawer-toggle"
+            aria-label="Mở danh sách tài liệu"
+            onClick={() => {
+              setSourcesOpen(false);
+              setSidebarOpen((v) => !v);
+            }}
+          >
+            <svg className="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+              <path strokeLinecap="round" d="M3.5 5.5h13M3.5 10h13M3.5 14.5h9" />
             </svg>
-          </div>
-          <div>
-            <h1>Trợ lý Tài liệu</h1>
-            <span className="subtitle">Hỏi đáp tài liệu PDF, đọc hoá đơn &amp; tính toán nhanh</span>
+            Tài liệu ({docs.length})
+          </button>
+          <div className="brand">
+            <div className="brand-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M7 4h7l4 4v12a1 1 0 01-1 1H7a1 1 0 01-1-1V5a1 1 0 011-1z" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M14 4v4h4M9 13h6M9 17h4" />
+              </svg>
+            </div>
+            <div>
+              <h1>Trợ lý Tài liệu</h1>
+              <span className="subtitle">Hỏi đáp PDF, đọc hoá đơn &amp; tính toán nhanh</span>
+            </div>
           </div>
         </div>
         <div className="topbar-actions">
           <button type="button" className="btn-ghost" onClick={handleNewChat} disabled={busy}>
-            Cuộc trò chuyện mới
+            <svg className="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <path strokeLinecap="round" d="M10 4.5v11M4.5 10h11" />
+            </svg>
+            <span className="label-desktop">Cuộc trò chuyện mới</span>
+            <span className="label-mobile">Mới</span>
           </button>
           {showAdmin && (
             <button
@@ -329,9 +356,18 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
         </div>
       </header>
 
-      <PrivacyBanner />
+      {(sidebarOpen || (typeof window !== "undefined" && window.innerWidth <= 980 && hasVisibleSources)) && (
+        <div
+          className="drawer-backdrop"
+          aria-hidden="true"
+          onClick={() => {
+            setSidebarOpen(false);
+            setSourcesOpen(false);
+          }}
+        />
+      )}
 
-      <main className="workspace">
+      <main className={hasVisibleSources ? "workspace has-sources" : "workspace"}>
         <DocsSidebar
           docs={docs}
           scope={scope}
@@ -340,6 +376,8 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
           onDeleteDoc={handleDeleteDoc}
           uploadState={uploadState}
           uploadError={uploadError}
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
         />
 
         <ChatPanel
@@ -354,11 +392,10 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
           onClearInvoice={() => setInvoiceAttached(null)}
           onSend={handleSend}
           onSelectCitation={(sources, n) => {
+            setSidebarOpen(false);
             setActiveSources(sources);
             setActiveCitationN(n);
-            if (typeof window !== "undefined" && window.innerWidth <= 980) {
-              sourcesRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-            }
+            setSourcesOpen(true);
           }}
           onFeedback={handleFeedback}
         />
@@ -369,6 +406,8 @@ export function App({ parsePdf = parsePdfInBrowser, invoiceRetryDelayMs = 3000 }
           onSelect={setActiveCitationN}
           docTitles={docTitles}
           panelRef={sourcesRef}
+          open={hasVisibleSources}
+          onClose={() => setSourcesOpen(false)}
         />
       </main>
 

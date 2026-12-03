@@ -4,7 +4,7 @@ Date: 2026-12-03 (see `git log -1` for latest commit)
 
 ## State: Production live on Cloudflare Workers Free (M1–M4 implemented and verified)
 
-- **Production URL:** https://knowledge-assistant.khackho01125.workers.dev (Version ID `263faa5a-c98c-44e1-a62a-54c9e6cd4bf3`, `placement: gcp:asia-southeast1`, cron `0 */6 * * *`)
+- **Production URL:** https://knowledge-assistant.khackho01125.workers.dev (Version ID `aa64abe3-39ff-44c4-8f57-d1dc2fedc75f`, `placement: gcp:asia-southeast1`, cron `0 */6 * * *`)
 - **Staging URL:** https://knowledge-assistant-staging.khackho01125.workers.dev (Version ID `d9a36d62-1596-4529-bfa4-1b773582e7c0`)
 - **Cloudflare resources (production):**
   - D1 `ka-prod-db` (`269a5855-377c-4e20-b859-1913cd39deb1`, APAC), migrations `0001`–`0004` applied.
@@ -18,7 +18,7 @@ Date: 2026-12-03 (see `git log -1` for latest commit)
 
 - Worker bundle (`wrangler deploy --env production`): `86.63 KiB` raw / `22.12 KiB` gzip (Workers Free limit: 3 MiB), startup `1 ms`.
 - Client PDF parser (`ui/src/wasm/ka_wasm_bg.wasm`, after `wasm-opt -Oz`): `1.9 MB` raw / `793,051` bytes (`774.5 KiB`) gzip; Vite bundle `dist/assets/ka_wasm_bg-*.wasm`: `1,888.29 kB` (`811.26 kB` gzip).
-- UI JS (`dist/assets/index-*.js`): `245.18 kB` (`77.40 kB` gzip); CSS `10.89 kB` (`2.92 kB` gzip); HTML `0.42 kB`.
+- UI JS (`dist/assets/index-*.js`): `250.55 kB` (`78.71 kB` gzip); CSS `15.02 kB` (`3.73 kB` gzip); HTML `0.70 kB`.
 
 ## Evaluation Results (M2a Dev & M4 Held-Out)
 
@@ -45,7 +45,7 @@ Decision: `RERANK=off` locked for production and staging (`Cited Page Hit` 16/18
   - Mixed production `wrangler tail` (13 events): `cpuTime` min `1`, **median `5 ms`**, p90 `18`, max `31 ms`, outcomes all `ok`. Note: isolated multi-step `/api/chat` agent turns took `15–31 ms` CPU.
   - Staging `/api/ask` (`scripts/measure-cpu.sh ... 30` on `d9a36d62` / `2c3c993f`): 30/30 HTTP 200, 30 tail events, `cpuTime` min `6`, **median `13 ms`**, p90 `22`, max `27 ms`, outcomes `{"ok": 30}` (above the 10 ms Free median target; 0 `exceededCpu` kills).
   - Concurrent load (`scripts/load-test.mjs ... 20 10` on staging): 24/24 (prior run) and 20/20 HTTP `200`, 20 `done`, 0 errors, wall `9,024 ms`, `p50 3,094 ms`, `p95 6,948 ms`, `max 6,948 ms`.
-  - End-User UI/UX upgrade (`263faa5a`): stripped dev/infra jargon (`ka-wasm`, `Cloudflare Workers Free`, `RAG`, `Agent`, `search_documents`) from user-facing copy, gated Ops metrics modal behind `?admin=1`/`?debug=1`, added brand badge, calm dismissible privacy bar, animated typing dots, natural Vietnamese tool labels, message `"Sao chép"` action, citation excerpt cleaning, and polished modern CSS. Verified live in Chromium (`390×844` & `1440×900`, `0` console errors, `0` horizontal overflow).
+  - Editorial UI/UX redesign (`aa64abe3`): loaded `Be Vietnam Pro` typography, moved privacy notice into a compact sidebar footer card, replaced boxed chat bubbles with borderless editorial turns + block Markdown (`h4`/`ul`/`ol`/`li`/`strong`) + contextual collapsible citations rail (`has-sources`), added 3 welcome prompt cards and a unified floating `<textarea>` composer, and added slide-over left/right drawers on `<= 980px` with single-line mobile header (`+ Mới`). Verified live via Chromium (`1440×900` & `390×844`, `0` console errors, `0` horizontal overflow).
 
 ## Verified Test Suites
 
