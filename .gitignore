@@ -8,6 +8,7 @@ node_modules/
 .dev.vars
 *.pdf
 worker/dist/
+ui/dist/
 .wrangler/
 eval/runs/
 eval/.venv/

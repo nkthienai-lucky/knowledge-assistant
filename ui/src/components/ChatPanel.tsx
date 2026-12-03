@@ -1,0 +1,186 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import type { SourceCitation, ToolEvent } from "../api";
+
+export type ChatTurn = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  tools?: ToolEvent[];
+  sources?: SourceCitation[];
+  traceId?: string;
+  feedback?: "up" | "down";
+  abstained?: boolean;
+};
+
+type Props = {
+  turns: ChatTurn[];
+  busy: boolean;
+  invoiceAttached: { fileName: string; structured: Record<string, unknown> } | null;
+  invoiceBusy: boolean;
+  onAttachInvoice: (file: File) => Promise<void>;
+  onClearInvoice: () => void;
+  onSend: (question: string) => Promise<void>;
+  onSelectCitation: (sources: SourceCitation[], n: number) => void;
+  onFeedback: (turnId: string, traceId: string, rating: "up" | "down") => Promise<void>;
+};
+
+function renderWithCitations(
+  text: string,
+  sources: SourceCitation[] | undefined,
+  onSelect: (sources: SourceCitation[], n: number) => void,
+): ReactNode {
+  if (!sources || sources.length === 0) return text;
+  const parts = text.split(/(\[\d+\])/g);
+  return parts.map((part, idx) => {
+    const m = /^\[(\d+)\]$/.exec(part);
+    if (!m) return <span key={idx}>{part}</span>;
+    const n = Number(m[1]);
+    return (
+      <button
+        key={idx}
+        type="button"
+        className="inline-cite"
+        onClick={() => onSelect(sources, n)}
+        title={`Xem nguồn [${n}]`}
+      >
+        {part}
+      </button>
+    );
+  });
+}
+
+export function ChatPanel({
+  turns,
+  busy,
+  invoiceAttached,
+  invoiceBusy,
+  onAttachInvoice,
+  onClearInvoice,
+  onSend,
+  onSelectCitation,
+  onFeedback,
+}: Props) {
+  const [input, setInput] = useState("");
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const q = input.trim();
+    if (!q || busy) return;
+    setInput("");
+    await onSend(q);
+  };
+
+  return (
+    <section className="chat-panel" aria-label="Hội thoại">
+      <div className="messages">
+        {turns.length === 0 && (
+          <div className="empty-chat">
+            <h3>Hỏi đáp tài liệu, tính toán &amp; trích hoá đơn</h3>
+            <p>
+              Thử hỏi về <em>Bình dân học vụ số</em>, <em>Tài nguyên giáo dục mở (OER)</em>, tải PDF của riêng bạn,
+              đính kèm ảnh hoá đơn, hoặc yêu cầu tính toán.
+            </p>
+            <div className="quick-prompts">
+              {[
+                "Phong trào Bình dân học vụ số nhấn mạnh những mục tiêu gì?",
+                "Tính (125000 * 3 + 45000) * 1.08",
+                "Khung năng lực OER gồm những nhóm năng lực nào?",
+              ].map((sample) => (
+                <button key={sample} type="button" className="chip" onClick={() => onSend(sample)} disabled={busy}>
+                  {sample}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {turns.map((turn) => (
+          <div key={turn.id} className={turn.role === "user" ? "msg msg-user" : "msg msg-assistant"}>
+            {turn.tools && turn.tools.length > 0 && (
+              <div className="tool-pills">
+                {turn.tools.map((t) => (
+                  <span key={t.id} className={t.status === "running" ? "tool-pill running" : "tool-pill"}>
+                    {t.name}
+                    {t.summary ? `: ${t.summary}` : "..."}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="msg-body">
+              {turn.role === "assistant"
+                ? renderWithCitations(turn.content || (busy ? "..." : ""), turn.sources, onSelectCitation)
+                : turn.content}
+            </div>
+            {turn.role === "assistant" && turn.traceId && (
+              <div className="msg-actions">
+                {turn.sources && turn.sources.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => onSelectCitation(turn.sources!, turn.sources![0].n)}
+                  >
+                    Xem {turn.sources.length} nguồn
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={turn.feedback === "up" ? "fb-btn active" : "fb-btn"}
+                  disabled={Boolean(turn.feedback)}
+                  onClick={() => onFeedback(turn.id, turn.traceId!, "up")}
+                >
+                  Hữu ích
+                </button>
+                <button
+                  type="button"
+                  className={turn.feedback === "down" ? "fb-btn active-down" : "fb-btn"}
+                  disabled={Boolean(turn.feedback)}
+                  onClick={() => onFeedback(turn.id, turn.traceId!, "down")}
+                >
+                  Không đúng
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <form className="composer" onSubmit={submit}>
+        {invoiceAttached && (
+          <div className="attached-pill">
+            <span>Hoá đơn đã trích: {invoiceAttached.fileName}</span>
+            <button type="button" onClick={onClearInvoice}>
+              ×
+            </button>
+          </div>
+        )}
+        <div className="composer-row">
+          <label className="btn-attach" title="Đính kèm ảnh hoá đơn">
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              disabled={invoiceBusy || busy}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) await onAttachInvoice(file);
+              }}
+            />
+            {invoiceBusy ? "Đang đọc ảnh..." : "+ Ảnh hoá đơn"}
+          </label>
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Nhập câu hỏi của bạn..."
+            disabled={busy}
+            maxLength={1000}
+          />
+          <button type="submit" className="btn-primary" disabled={busy || !input.trim()}>
+            {busy ? "Đang trả lời..." : "Gửi"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
